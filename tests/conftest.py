@@ -13,6 +13,18 @@ import asyncio
 
 
 @pytest.fixture(autouse=True)
+def _admin_gate_off_by_default():
+    """util.config.load_dotenv() (runs at module import) pulls a real
+    ADMIN_API_TOKEN from the developer's .env into os.environ, which would
+    silently enable the admin gate in unrelated tests. Strip it for the
+    duration of every test; gate tests set it explicitly via patch.dict."""
+    saved = os.environ.pop("ADMIN_API_TOKEN", None)
+    yield
+    if saved is not None:
+        os.environ["ADMIN_API_TOKEN"] = saved
+
+
+@pytest.fixture(autouse=True)
 def clean_pending_expenses():
     """Automatically clean up pending expenses and caches after each test."""
     yield

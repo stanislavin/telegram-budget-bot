@@ -1002,3 +1002,68 @@ class TestLLMSettings:
             response = test_client.delete("/api/llm-settings/42")
         assert response.status_code == 500
         assert "error" in json.loads(response.data)["error"]
+
+
+# ---------- Admin token gate (ADMIN_API_TOKEN) ----------
+
+
+class TestAdminGate:
+    TOKEN = "***"
+
+    def _env(self):
+        import os
+        return patch.dict(os.environ, {"ADMIN_API_TOKEN": self.TOKEN})
+
+    def test_protected_endpoints_require_token(self, client):
+        test_client, _ = client
+        with self._env():
+            assert test_client.get("/api/llm-settings").status_code == 401
+            assert test_client.post("/api/llm-settings", json={}).status_code == 401
+            assert test_client.delete("/api/llm-settings/1").status_code == 401
+            assert test_client.post("/api/analyze", json={}).status_code == 401
+
+    def test_header_token_passes(self, client):
+        test_client, mock_pool = client
+        mock_pool.fetch = MagicMock(return_value=[])
+        with self._env():
+            response = test_client.get(
+                "/api/llm-settings", headers={"X-Admin-Token": self.TOKEN}
+            )
+        assert response.status_code == 200
+
+    def test_wrong_header_token_rejected(self, client):
+        test_client, _ = client
+        with self._env():
+            response = test_client.get(
+                "/api/llm-settings", headers={"X-Admin-Token": "nope"}
+            )
+        assert response.status_code == 401
+
+    def test_auth_exchanges_token_for_cookie(self, client):
+        test_client, mock_pool = client
+        mock_pool.fetch = MagicMock(return_value=[])
+        with self._env():
+            assert test_client.get("/api/llm-settings").status_code == 401
+            redirect_resp = test_client.get(f"/auth?token={self.TOKEN}")
+            assert redirect_resp.status_code == 302
+            # Cookie persists on the test client → protected endpoint now passes
+            assert test_client.get("/api/llm-settings").status_code == 200
+
+    def test_auth_rejects_bad_token(self, client):
+        test_client, _ = client
+        with self._env():
+            response = test_client.get("/auth?token=wrong")
+            assert response.status_code == 401
+            assert test_client.get("/api/llm-settings").status_code == 401
+
+    def test_auth_disabled_without_env(self, client):
+        test_client, _ = client
+        import os
+        env = {k: v for k, v in os.environ.items() if k != "ADMIN_API_TOKEN"}
+        with patch.dict(os.environ, env, clear=True):
+            assert test_client.get("/auth?token=whatever").status_code == 400
+
+    def test_unprotected_endpoints_unaffected(self, client):
+        test_client, _ = client
+        with self._env():
+            assert test_client.get("/api/version").status_code == 200

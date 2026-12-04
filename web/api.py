@@ -1,6 +1,7 @@
 import asyncio
 import calendar
 import hashlib
+import hmac
 import logging
 import os
 import random
@@ -10,7 +11,7 @@ from threading import Thread
 from urllib.parse import unquote
 
 import asyncpg
-from flask import Blueprint, jsonify, request, send_from_directory
+from flask import Blueprint, jsonify, redirect, request, send_from_directory
 
 from util.config import DATABASE_URL, GIT_COMMIT_SHORT
 from util.telegram_auth import parse_init_user, validate_init_data
@@ -169,6 +170,54 @@ def _mini_app_gate():
 @api_bp.route("/api/version")
 def version():
     return jsonify({"commit": GIT_COMMIT_SHORT})
+
+
+# ---------------------------------------------------------------------------
+# Admin token gate (ADMIN_API_TOKEN env)
+# ---------------------------------------------------------------------------
+# Sensitive endpoints (LLM settings, LLM analyze) require a shared secret when
+# ADMIN_API_TOKEN is set: either the X-Admin-Token header (curl/scripts) or the
+# HttpOnly cookie issued by /auth?token=... (web dashboard browser sessions).
+# When ADMIN_API_TOKEN is unset the gate is off (dev instances, tests).
+
+_ADMIN_COOKIE = "admin_token"
+_ADMIN_PROTECTED_PREFIXES = ("/api/llm-settings", "/api/analyze")
+
+
+def _admin_token() -> str:
+    return os.getenv("ADMIN_API_TOKEN", "").strip()
+
+
+def _admin_ok(supplied: str) -> bool:
+    token = _admin_token()
+    return bool(token) and bool(supplied) and hmac.compare_digest(supplied, token)
+
+
+@api_bp.route("/auth")
+def admin_auth():
+    """Exchange ?token=<ADMIN_API_TOKEN> for an HttpOnly cookie, then go to the dashboard."""
+    if not _admin_token():
+        return jsonify({"error": "auth disabled"}), 400
+    if not _admin_ok(request.args.get("token", "")):
+        return jsonify({"error": "unauthorized"}), 401
+    resp = redirect("/")
+    resp.set_cookie(
+        _ADMIN_COOKIE, request.args.get("token", ""),
+        httponly=True, samesite="Lax", max_age=30 * 24 * 3600,
+    )
+    return resp
+
+
+@api_bp.before_request
+def _admin_gate():
+    if not _admin_token():
+        return None
+    if not request.path.startswith(_ADMIN_PROTECTED_PREFIXES):
+        return None
+    supplied = request.headers.get("X-Admin-Token") or request.cookies.get(_ADMIN_COOKIE, "")
+    if _admin_ok(supplied):
+        return None
+    return jsonify({"error": "unauthorized"}), 401
 
 
 @api_bp.route("/api/categories")
@@ -1081,6 +1130,8 @@ def get_llm_settings():
             env_overrides["local.primary.model"] = os.getenv("LOCAL_LLM_MODEL")
         if os.getenv("LOCAL_LLM_TIMEOUT"):
             env_overrides["local.primary.timeout"] = os.getenv("LOCAL_LLM_TIMEOUT")
+        if os.getenv("LOCAL_LLM_API_KEY"):
+            env_overrides["local.primary.api_key"] = "***"
         if os.getenv("OPENROUTER_API_KEY"):
             env_overrides["openrouter.*.api_key"] = "***"
         if os.getenv("OPENROUTER_LLM_VERSION"):
