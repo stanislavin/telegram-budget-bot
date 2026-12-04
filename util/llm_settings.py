@@ -142,7 +142,7 @@ def apply_env_overrides(settings):
     """Apply environment variable overrides to DB settings.
 
     Env vars take precedence over DB values:
-    - LOCAL_LLM_URL / LOCAL_LLM_MODEL / LOCAL_LLM_TIMEOUT override local primary
+    - LOCAL_LLM_URL / LOCAL_LLM_MODEL / LOCAL_LLM_TIMEOUT / LOCAL_LLM_API_KEY override local primary
     - OPENROUTER_LLM_VERSION overrides openrouter primary model
     - OPENROUTER_URL overrides openrouter URL
     - OPENROUTER_API_KEY overrides openrouter api_key
@@ -151,6 +151,7 @@ def apply_env_overrides(settings):
     env_local_url = os.getenv("LOCAL_LLM_URL")
     env_local_model = os.getenv("LOCAL_LLM_MODEL")
     env_local_timeout = os.getenv("LOCAL_LLM_TIMEOUT")
+    env_local_key = os.getenv("LOCAL_LLM_API_KEY")
     env_or_key = os.getenv("OPENROUTER_API_KEY")
     env_or_version = os.getenv("OPENROUTER_LLM_VERSION")
     env_or_url = os.getenv("OPENROUTER_URL")
@@ -164,6 +165,8 @@ def apply_env_overrides(settings):
                 s["model"] = env_local_model
             if env_local_timeout:
                 s["timeout"] = int(env_local_timeout)
+            if env_local_key:
+                s["api_key"] = env_local_key
 
         if s["provider"] == "openrouter":
             if env_or_key:
@@ -214,6 +217,8 @@ def build_provider_chain_from_settings(settings):
 
         if s["provider"] == "local":
             headers = {"Content-Type": "application/json"}
+            if s.get("api_key"):
+                headers["Authorization"] = f"Bearer {s['api_key']}"
         elif s["provider"] == "openrouter":
             api_key = s.get("api_key") or os.getenv("OPENROUTER_API_KEY", "")
             headers = {

@@ -23,10 +23,12 @@ def env_flag(name: str, default: bool = True) -> bool:
 TELEGRAM_BOT_TOKEN = os.getenv('TELEGRAM_BOT_TOKEN')
 RUN_TELEGRAM_BOT = env_flag('RUN_TELEGRAM_BOT', True)
 
-# Local LLM Configuration (preferred, on tailnet)
+# Local LLM Configuration (preferred; reachable URL — tailnet or public proxy)
 LOCAL_LLM_URL = os.getenv('LOCAL_LLM_URL', 'http://localhost:1234/v1/chat/completions')
 LOCAL_LLM_MODEL = os.getenv('LOCAL_LLM_MODEL', 'zai-org/glm-4.7-flash')
 LOCAL_LLM_TIMEOUT = int(os.getenv('LOCAL_LLM_TIMEOUT', '15'))
+# Optional Bearer key for the local endpoint (e.g. when it sits behind the sprintbox proxy)
+LOCAL_LLM_API_KEY = os.getenv('LOCAL_LLM_API_KEY', '')
 
 # When a local model is configured, never call OpenRouter (default: local-only).
 LLM_LOCAL_ONLY = env_flag('LLM_LOCAL_ONLY', True)

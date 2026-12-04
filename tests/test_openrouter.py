@@ -205,6 +205,7 @@ class TestBuildProviderChain:
         """Local LLM should be first in chain when URL and model are set (OpenRouter enabled)."""
         with patch('util.openrouter.LOCAL_LLM_URL', 'http://myhost:1234/v1/chat/completions'), \
              patch('util.openrouter.LOCAL_LLM_MODEL', 'my-model'), \
+             patch('util.openrouter.LOCAL_LLM_API_KEY', ''), \
              patch('util.openrouter.LLM_LOCAL_ONLY', False):
             chain = _build_provider_chain()
             # First entry is local
@@ -216,6 +217,17 @@ class TestBuildProviderChain:
             assert len(chain) == 1 + 1 + len(OPENROUTER_FALLBACK_MODELS)
             for _, hdr, _, _ in chain[1:]:
                 assert 'Authorization' in hdr
+
+    def test_chain_local_bearer_key_when_configured(self):
+        """With LOCAL_LLM_API_KEY set, the local entry carries it as a Bearer token."""
+        with patch('util.openrouter.LOCAL_LLM_URL', 'https://llm.example/studio/v1/chat/completions'), \
+             patch('util.openrouter.LOCAL_LLM_MODEL', 'my-model'), \
+             patch('util.openrouter.LOCAL_LLM_API_KEY', 'secret123'), \
+             patch('util.openrouter.LLM_LOCAL_ONLY', True):
+            chain = _build_provider_chain()
+            assert len(chain) == 1
+            url, headers, model, _ = chain[0]
+            assert headers.get('Authorization') == 'Bearer secret123'
 
     def test_chain_local_only_excludes_openrouter(self):
         """With LLM_LOCAL_ONLY (default) and a local model configured, chain has no OpenRouter entries."""

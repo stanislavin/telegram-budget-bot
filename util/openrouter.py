@@ -10,6 +10,7 @@ from util.config import (
     LOCAL_LLM_URL,
     LOCAL_LLM_MODEL,
     LOCAL_LLM_TIMEOUT,
+    LOCAL_LLM_API_KEY,
     LLM_LOCAL_ONLY,
     DATABASE_URL,
     get_llm_prompt
@@ -39,15 +40,13 @@ def _build_provider_chain():
     """Build ordered list of (url, headers, model, timeout) from env vars (static fallback)."""
     chain = []
 
-    # Preferred: local LLM on tailnet (no auth needed)
+    # Preferred: local LLM (tailnet or proxy URL; Bearer key only if LOCAL_LLM_API_KEY is set)
     local_configured = bool(LOCAL_LLM_URL and LOCAL_LLM_MODEL)
     if local_configured:
-        chain.append((
-            LOCAL_LLM_URL,
-            {"Content-Type": "application/json"},
-            LOCAL_LLM_MODEL,
-            LOCAL_LLM_TIMEOUT,
-        ))
+        local_headers = {"Content-Type": "application/json"}
+        if LOCAL_LLM_API_KEY:
+            local_headers["Authorization"] = f"Bearer {LOCAL_LLM_API_KEY}"
+        chain.append((LOCAL_LLM_URL, local_headers, LOCAL_LLM_MODEL, LOCAL_LLM_TIMEOUT))
 
     # LLM_LOCAL_ONLY: never call OpenRouter when a local model is configured
     if local_configured and LLM_LOCAL_ONLY:
