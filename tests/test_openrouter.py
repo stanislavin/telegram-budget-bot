@@ -202,9 +202,10 @@ async def test_process_with_openrouter_fallback_success():
 
 class TestBuildProviderChain:
     def test_chain_includes_local_when_configured(self):
-        """Local LLM should be first in chain when URL and model are set."""
+        """Local LLM should be first in chain when URL and model are set (OpenRouter enabled)."""
         with patch('util.openrouter.LOCAL_LLM_URL', 'http://myhost:1234/v1/chat/completions'), \
-             patch('util.openrouter.LOCAL_LLM_MODEL', 'my-model'):
+             patch('util.openrouter.LOCAL_LLM_MODEL', 'my-model'), \
+             patch('util.openrouter.LLM_LOCAL_ONLY', False):
             chain = _build_provider_chain()
             # First entry is local
             url, headers, model, timeout = chain[0]
@@ -215,6 +216,27 @@ class TestBuildProviderChain:
             assert len(chain) == 1 + 1 + len(OPENROUTER_FALLBACK_MODELS)
             for _, hdr, _, _ in chain[1:]:
                 assert 'Authorization' in hdr
+
+    def test_chain_local_only_excludes_openrouter(self):
+        """With LLM_LOCAL_ONLY (default) and a local model configured, chain has no OpenRouter entries."""
+        with patch('util.openrouter.LOCAL_LLM_URL', 'http://myhost:1234/v1/chat/completions'), \
+             patch('util.openrouter.LOCAL_LLM_MODEL', 'my-model'), \
+             patch('util.openrouter.LLM_LOCAL_ONLY', True):
+            chain = _build_provider_chain()
+            assert len(chain) == 1
+            url, headers, model, _ = chain[0]
+            assert url == 'http://myhost:1234/v1/chat/completions'
+            assert model == 'my-model'
+
+    def test_chain_local_only_still_falls_back_when_no_local(self):
+        """LLM_LOCAL_ONLY must not produce an empty chain: with no local model, OpenRouter is used."""
+        with patch('util.openrouter.LOCAL_LLM_URL', ''), \
+             patch('util.openrouter.LOCAL_LLM_MODEL', ''), \
+             patch('util.openrouter.LLM_LOCAL_ONLY', True):
+            chain = _build_provider_chain()
+            assert len(chain) == 1 + len(OPENROUTER_FALLBACK_MODELS)
+            for url, _, _, _ in chain:
+                assert url == OPENROUTER_URL
 
     def test_chain_skips_local_when_url_empty(self):
         """When LOCAL_LLM_URL is empty, chain should only have OpenRouter models."""
@@ -330,9 +352,10 @@ class TestLocalLLMFallback:
 
     @pytest.mark.asyncio
     async def test_local_llm_timeout_falls_back_to_openrouter(self):
-        """When local LLM times out, should fall back to OpenRouter."""
+        """When local LLM times out and fallback is enabled (LLM_LOCAL_ONLY=false), should fall back to OpenRouter."""
         with patch('util.openrouter.LOCAL_LLM_URL', 'http://local:1234/v1/chat/completions'), \
              patch('util.openrouter.LOCAL_LLM_MODEL', 'local-model'), \
+             patch('util.openrouter.LLM_LOCAL_ONLY', False), \
              patch('util.openrouter.requests.post') as mock_post:
             # First call (local) times out, second call (OpenRouter) succeeds
             mock_success = MagicMock()
@@ -350,6 +373,25 @@ class TestLocalLLMFallback:
             data, model = result
             assert model == OPENROUTER_LLM_VERSION
             assert mock_post.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_local_llm_failure_never_calls_openrouter_when_local_only(self):
+        """With LLM_LOCAL_ONLY (default), a local model failure must NOT hit OpenRouter."""
+        with patch('util.openrouter.LOCAL_LLM_URL', 'http://local:1234/v1/chat/completions'), \
+             patch('util.openrouter.LOCAL_LLM_MODEL', 'local-model'), \
+             patch('util.openrouter.LLM_LOCAL_ONLY', True), \
+             patch('util.retry_handler.asyncio.sleep', new_callable=AsyncMock), \
+             patch('util.openrouter.requests.post') as mock_post:
+            mock_post.side_effect = requests.exceptions.ConnectionError("Connection refused")
+
+            result, error = await process_with_openrouter("50 eur pizza")
+
+            # Fails cleanly without ever calling OpenRouter
+            assert result is None
+            assert error is not None and "All models failed" in error
+            assert mock_post.call_count >= 1
+            for c in mock_post.call_args_list:
+                assert c[0][0] == 'http://local:1234/v1/chat/completions'
 
     @pytest.mark.asyncio
     async def test_local_llm_error_falls_back_to_openrouter(self):

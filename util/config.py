@@ -28,6 +28,9 @@ LOCAL_LLM_URL = os.getenv('LOCAL_LLM_URL', 'http://localhost:1234/v1/chat/comple
 LOCAL_LLM_MODEL = os.getenv('LOCAL_LLM_MODEL', 'zai-org/glm-4.7-flash')
 LOCAL_LLM_TIMEOUT = int(os.getenv('LOCAL_LLM_TIMEOUT', '15'))
 
+# When a local model is configured, never call OpenRouter (default: local-only).
+LLM_LOCAL_ONLY = env_flag('LLM_LOCAL_ONLY', True)
+
 # OpenRouter Configuration (fallback)
 OPENROUTER_API_KEY = os.getenv('OPENROUTER_API_KEY')
 OPENROUTER_LLM_VERSION = os.getenv('OPENROUTER_LLM_VERSION', 'arcee-ai/trinity-mini:free')

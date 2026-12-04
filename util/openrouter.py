@@ -10,6 +10,7 @@ from util.config import (
     LOCAL_LLM_URL,
     LOCAL_LLM_MODEL,
     LOCAL_LLM_TIMEOUT,
+    LLM_LOCAL_ONLY,
     DATABASE_URL,
     get_llm_prompt
 )
@@ -39,13 +40,18 @@ def _build_provider_chain():
     chain = []
 
     # Preferred: local LLM on tailnet (no auth needed)
-    if LOCAL_LLM_URL and LOCAL_LLM_MODEL:
+    local_configured = bool(LOCAL_LLM_URL and LOCAL_LLM_MODEL)
+    if local_configured:
         chain.append((
             LOCAL_LLM_URL,
             {"Content-Type": "application/json"},
             LOCAL_LLM_MODEL,
             LOCAL_LLM_TIMEOUT,
         ))
+
+    # LLM_LOCAL_ONLY: never call OpenRouter when a local model is configured
+    if local_configured and LLM_LOCAL_ONLY:
+        return chain
 
     # Fallback: OpenRouter models
     openrouter_headers = {
@@ -82,6 +88,10 @@ async def _build_provider_chain_dynamic(pool=None):
             pool = await get_pool()
         settings = await get_enabled_settings(pool)
         settings = apply_env_overrides(settings)
+        if LLM_LOCAL_ONLY and any(
+            s["provider"] == "local" and s.get("enabled", True) for s in settings
+        ):
+            settings = [s for s in settings if s["provider"] == "local"]
         chain = build_provider_chain_from_settings(settings)
         if chain:
             return chain

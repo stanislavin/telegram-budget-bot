@@ -11,7 +11,7 @@
     config.py               # env loading, prompt caching, constants
     telegram.py             # all bot handlers, keyboards, callbacks
     postgres.py             # PostgreSQL persistence layer
-    openrouter.py           # LLM request wrapper with retry/fallback logic
+    openrouter.py           # LLM request wrapper (local-first via Tailscale; OpenRouter only if LLM_LOCAL_ONLY=false)
     scheduler.py            # daily summary job registration
     health.py               # Flask health/nudge service
     message_queue.py        # per‑chat async queue for sequential processing
@@ -116,7 +116,7 @@ When a new third‑party library is required:
 ## 7️⃣ Security & Secrets
 - `.env` and `credentials.json` are listed in `.gitignore`; never commit them.
 - All secret access must go through helpers in `util/config.py`.
-- Required env vars: `TELEGRAM_BOT_TOKEN`, `DATABASE_URL`, `OPENROUTER_API_KEY`. Optional: `OPENROUTER_LLM_VERSION`, `SERVICE_URL`.
+- Required env vars: `TELEGRAM_BOT_TOKEN`, `DATABASE_URL`. LLM providers live in the `llm_settings` Postgres table (managed via `/api/llm-settings`). Env overrides: `LOCAL_LLM_URL`/`LOCAL_LLM_MODEL`/`LOCAL_LLM_TIMEOUT` (local model on tailnet, preferred), `LLM_LOCAL_ONLY` (default `true`: when a local model is configured, OpenRouter is never called). OpenRouter vars (`OPENROUTER_API_KEY`, `OPENROUTER_LLM_VERSION`, `OPENROUTER_FALLBACK_MODELS`) only apply with `LLM_LOCAL_ONLY=false`. Optional: `SERVICE_URL`.
 
 ---
 
