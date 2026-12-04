@@ -179,9 +179,11 @@ def version():
 # ADMIN_API_TOKEN is set: either the X-Admin-Token header (curl/scripts) or the
 # HttpOnly cookie issued by /auth?token=... (web dashboard browser sessions).
 # When ADMIN_API_TOKEN is unset the gate is off (dev instances, tests).
+# Exceptions: /api/version stays open (deploy checks, health tooling), and
+# validated Telegram Mini App owner traffic (X-Telegram-Init-Data) passes —
+# _mini_app_gate above already restricts it to the read-only chart endpoints.
 
 _ADMIN_COOKIE = "admin_token"
-_ADMIN_PROTECTED_PREFIXES = ("/api/llm-settings", "/api/analyze")
 
 
 def _admin_token() -> str:
@@ -191,6 +193,10 @@ def _admin_token() -> str:
 def _admin_ok(supplied: str) -> bool:
     token = _admin_token()
     return bool(token) and bool(supplied) and hmac.compare_digest(supplied, token)
+
+
+def _is_admin_protected(path: str) -> bool:
+    return path.startswith("/api/") and path != "/api/version"
 
 
 @api_bp.route("/auth")
@@ -212,10 +218,14 @@ def admin_auth():
 def _admin_gate():
     if not _admin_token():
         return None
-    if not request.path.startswith(_ADMIN_PROTECTED_PREFIXES):
+    if not _is_admin_protected(request.path):
         return None
     supplied = request.headers.get("X-Admin-Token") or request.cookies.get(_ADMIN_COOKIE, "")
     if _admin_ok(supplied):
+        return None
+    # Mini App traffic with validated initData from the allowed user: let it
+    # through; the mini-app gate has already limited it to read-only endpoints.
+    if request.headers.get("X-Telegram-Init-Data") and not mini_app_denied(mini_app_user_id()):
         return None
     return jsonify({"error": "unauthorized"}), 401
 

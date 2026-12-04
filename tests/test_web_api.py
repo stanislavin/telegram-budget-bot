@@ -1067,3 +1067,42 @@ class TestAdminGate:
         test_client, _ = client
         with self._env():
             assert test_client.get("/api/version").status_code == 200
+
+    def test_full_api_protected(self, client):
+        test_client, mock_pool = client
+        mock_pool.fetch = MagicMock(return_value=[])
+        with self._env():
+            assert test_client.get("/api/expenses?from=2026-12-01&to=2026-12-05").status_code == 401
+            assert test_client.get("/api/trends?from=2026-12-01&to=2026-12-05").status_code == 401
+            assert test_client.get("/api/budget?month=2026-12").status_code == 401
+            assert test_client.get("/api/categories").status_code == 401
+            assert test_client.delete("/api/expenses/1").status_code == 401
+            # ... but the token opens them
+            assert test_client.get(
+                "/api/categories", headers={"X-Admin-Token": self.TOKEN}
+            ).status_code == 200
+
+    def test_mini_app_owner_bypasses_admin_gate(self, client):
+        """Validated Mini App owner traffic (read-only endpoints) works without the admin token."""
+        test_client, mock_pool = client
+        mock_pool.fetch = MagicMock(return_value=[])
+        with self._env(), \
+             patch("web.api.mini_app_user_id", return_value=42), \
+             patch("web.api.mini_app_denied", return_value=False):
+            response = test_client.get(
+                "/api/trends?from=2026-12-01&to=2026-12-05",
+                headers={"X-Telegram-Init-Data": "signed-payload"},
+            )
+        assert response.status_code == 200
+
+    def test_forged_init_data_rejected(self, client):
+        """initData that fails validation (owner denied) does not bypass the admin gate."""
+        test_client, _ = client
+        with self._env(), \
+             patch("web.api.mini_app_user_id", return_value=None), \
+             patch("web.api.mini_app_denied", return_value=True):
+            response = test_client.get(
+                "/api/trends?from=2026-12-01&to=2026-12-05",
+                headers={"X-Telegram-Init-Data": "forged"},
+            )
+        assert response.status_code == 401
