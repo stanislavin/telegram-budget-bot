@@ -278,7 +278,8 @@ async def auto_confirm_expense(expense_id: str, context: ContextTypes.DEFAULT_TY
 
     lock = expense_locks.setdefault(expense_id, asyncio.Lock())
     async with lock:
-        expense_data = pending_expenses.pop(expense_id, None)
+        # Keep the pending expense after a failed save so Manual Retry can use it.
+        expense_data = pending_expenses.get(expense_id, None)
         if not expense_data:
             return
 
@@ -295,6 +296,9 @@ async def auto_confirm_expense(expense_id: str, context: ContextTypes.DEFAULT_TY
         )
 
         if success:
+            pending_expenses.pop(expense_id, None)
+            auto_confirm_tasks.pop(expense_id, None)
+
             # Get daily stats
             currency_totals, _ = await get_daily_stats_pg()
 
@@ -313,11 +317,12 @@ async def auto_confirm_expense(expense_id: str, context: ContextTypes.DEFAULT_TY
                 f"{joke}"
             )
             await status_message.edit_text(final_text)
+            _remember_processed_expense(expense_id, final_text)
         else:
             final_text = f"❌ Error auto-saving to database: {error}"
             await status_message.edit_text(final_text)
 
-            # Add manual retry button
+            # Add manual retry button; the pending expense is intentionally retained.
             keyboard = [
                 [
                     InlineKeyboardButton(
@@ -328,8 +333,7 @@ async def auto_confirm_expense(expense_id: str, context: ContextTypes.DEFAULT_TY
             ]
             reply_markup = InlineKeyboardMarkup(keyboard)
             await status_message.edit_reply_markup(reply_markup=reply_markup)
-
-        _remember_processed_expense(expense_id, final_text)
+            auto_confirm_tasks.pop(expense_id, None)
 
 
 async def show_category_buttons(expense_id: str, current_category: str):
@@ -586,13 +590,15 @@ async def _handle_sheet_retry(query, expense_id):
             ]
         ]
         reply_markup = InlineKeyboardMarkup(keyboard)
-        await query.edit_message_reply_markup(reply_markup=reply_markup)
+        await query.edit_message_text(final_text, reply_markup=reply_markup)
 
-    await query.edit_message_text(final_text)
-
-    pending_expenses.pop(expense_id, None)
+    if success:
+        await query.edit_message_text(final_text)
     auto_confirm_tasks.pop(expense_id, None)
-    _remember_processed_expense(expense_id, final_text)
+    if success:
+        pending_expenses.pop(expense_id, None)
+        _remember_processed_expense(expense_id, final_text)
+    # On failure keep pending_expenses so another Manual Retry can succeed.
 
 
 JOKES = [
@@ -612,6 +618,9 @@ JOKES = [
 async def _handle_confirm(query, expense_id, expense_data):
     """Handle expense confirmation."""
     await query.edit_message_text("💾 Saving to database...")
+    auto_confirm_task = auto_confirm_tasks.pop(expense_id, None)
+    if auto_confirm_task:
+        auto_confirm_task.cancel()
     success, error = await save_to_postgres(
         expense_data["amount"],
         expense_data["currency"],
@@ -650,9 +659,10 @@ async def _handle_confirm(query, expense_id, expense_data):
         reply_markup = InlineKeyboardMarkup(keyboard)
         await query.edit_message_text(final_text, reply_markup=reply_markup)
 
-    pending_expenses.pop(expense_id, None)
-    auto_confirm_tasks.pop(expense_id, None)
-    _remember_processed_expense(expense_id, final_text)
+    if success:
+        pending_expenses.pop(expense_id, None)
+        _remember_processed_expense(expense_id, final_text)
+    # On failure keep pending_expenses so Manual Retry can save it later.
 
 
 async def _handle_cancel(query, expense_id):

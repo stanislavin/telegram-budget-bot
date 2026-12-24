@@ -286,7 +286,8 @@ async def test_button_callback_confirm_failure(
     calls = mock_update.callback_query.edit_message_text.call_args_list
     assert calls[0][0][0] == "💾 Saving to database..."
     assert calls[1][0][0] == "❌ Error saving to database: Database error"
-    assert expense_id not in pending_expenses
+    # Keep the expense so the Manual Retry button can save it after a DB outage.
+    assert expense_id in pending_expenses
 
 
 @pytest.mark.asyncio
@@ -442,7 +443,43 @@ async def test_auto_confirm_expense_failure(
     mock_status_message.edit_text.assert_called_once_with(
         f"❌ Error auto-saving to database: Auto-save error"
     )
+    # A failed auto-save must remain available for Manual Retry.
+    assert expense_id in pending_expenses
+
+
+@pytest.mark.asyncio
+async def test_manual_retry_after_auto_save_failure(mock_update, mock_context):
+    """A transient DB error must not make Manual Retry lose the expense."""
+    expense_id = "retry-after-db-error"
+    status_message = AsyncMock()
+    pending_expenses[expense_id] = {
+        "amount": 40.0,
+        "currency": "JPY",
+        "category": "Rent",
+        "description": "Monthly rent",
+        "status_message": status_message,
+    }
+    mock_update.callback_query.data = f"action:manual_retry|id:{expense_id}"
+
+    with patch("util.telegram.asyncio.sleep", new_callable=AsyncMock), patch(
+        "util.telegram._remember_processed_expense"
+    ), patch("util.telegram.save_to_postgres", new_callable=AsyncMock) as mock_save, patch(
+        "util.telegram.get_daily_stats_pg", new_callable=AsyncMock
+    ) as mock_stats:
+        mock_save.side_effect = [(None, "DB error"), (True, None)]
+        mock_stats.return_value = ({"JPY": 40.0}, {})
+
+        await auto_confirm_expense(expense_id, mock_context)
+        assert expense_id in pending_expenses
+
+        await button_callback(mock_update, mock_context)
+
+    assert mock_save.await_count == 2
     assert expense_id not in pending_expenses
+    assert any(
+        "✅ Saved: 40.0 JPY" in str(call)
+        for call in mock_update.callback_query.edit_message_text.call_args_list
+    )
 
 
 @pytest.mark.asyncio

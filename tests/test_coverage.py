@@ -74,9 +74,13 @@ async def test_button_callback_manual_retry_failure(mock_save_to_postgres):
 
     await button_callback(update, context)
 
-    assert any("Error saving to database: Network error" in str(c) for c in update.callback_query.edit_message_text.call_args_list)
-    # Should show retry button again
-    update.callback_query.edit_message_reply_markup.assert_called_once()
+    retry_call = next(
+        c for c in update.callback_query.edit_message_text.call_args_list
+        if "Error saving to database: Network error" in str(c)
+    )
+    # Keep both the retry button and the pending expense after another failure.
+    assert retry_call.kwargs["reply_markup"] is not None
+    assert expense_id in pending_expenses
 
 @pytest.mark.asyncio
 async def test_button_callback_manual_retry_no_data():
