@@ -25,7 +25,7 @@ RUN_TELEGRAM_BOT = env_flag('RUN_TELEGRAM_BOT', True)
 
 # Local LLM Configuration (preferred; reachable URL — tailnet or public proxy)
 LOCAL_LLM_URL = os.getenv('LOCAL_LLM_URL', 'http://localhost:1234/v1/chat/completions')
-LOCAL_LLM_MODEL = os.getenv('LOCAL_LLM_MODEL', 'minicpm5-15b-a2.5b')
+LOCAL_LLM_MODEL = os.getenv('LOCAL_LLM_MODEL', 'minicpm5-15b')
 LOCAL_LLM_TIMEOUT = int(os.getenv('LOCAL_LLM_TIMEOUT', '15'))
 # Optional Bearer key for the local endpoint (e.g. when it sits behind the sprintbox proxy)
 LOCAL_LLM_API_KEY = os.getenv('LOCAL_LLM_API_KEY', '')

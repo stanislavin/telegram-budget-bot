@@ -44,8 +44,8 @@ async def _seed_defaults(pool):
         {
             "provider": "local",
             "name": "primary",
-            "model": "minicpm5-15b-a2.5b",
-            "url": "http://100.89.78.122:1234/v1/chat/completions",
+            "model": "minicpm5-15b",
+            "url": "https://litellm.stanislavin.online/v1/chat/completions",
             "api_key": None,
             "timeout": 60,
             "priority": 0,

@@ -1,9 +1,9 @@
 #!/bin/sh
 set -e
 
-# Keep the bot's primary model on MiniCPM5 in LM Studio. Koyeb may still have
-# LOCAL_LLM_MODEL=openai/gpt-oss-20b in its environment; this must win.
-export LOCAL_LLM_MODEL="minicpm5-15b-a2.5b"
+# Budget bot primary model via the LiteLLM gateway.
+export LOCAL_LLM_URL="https://litellm.stanislavin.online/v1/chat/completions"
+export LOCAL_LLM_MODEL="minicpm5-15b"
 
 # Tailnet bootstrap (restored Dec 2026): Koyeb couldn't reach the public sprintbox
 # proxy at all (SYN dropped from its NAT pool — provider-level block), so we join
