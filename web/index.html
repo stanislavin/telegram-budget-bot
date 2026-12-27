@@ -191,6 +191,20 @@
   .budget-totals .summary-card .value { font-size: 1.1rem; font-weight: 700; color: #1a1a1a; }
   .budget-spend-chart { background: #fff; border-radius: 8px; padding: 16px; margin-bottom: 16px; border: 1px solid #e5e5e5; }
   .budget-spend-chart canvas { max-height: 200px; }
+  .limits-overview { background: #fff; border: 1px solid #e5e5e5; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+  .limits-overview h3 { font-size: 1rem; margin-bottom: 12px; }
+  .limits-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+  .limits-table th { text-align: left; padding: 8px; border-bottom: 2px solid #e5e5e5; color: #666; }
+  .limits-table td { padding: 8px; border-bottom: 1px solid #f0f0f0; }
+  .limits-table .num { text-align: right; white-space: nowrap; }
+  .limits-table .limits-total td { font-weight: 700; border-top: 2px solid #e5e5e5; border-bottom: none; }
+  .limit-status-ok { color: #059669; font-weight: 600; }
+  .limit-status-warn { color: #d97706; font-weight: 600; }
+  .limit-status-over { color: #dc2626; font-weight: 700; }
+  @media (max-width: 600px) {
+    .limits-overview { overflow-x: auto; }
+    .limits-table { min-width: 620px; }
+  }
 
   /* Edit expenses tab */
   .edit-expenses-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
@@ -1150,6 +1164,12 @@
 
   function fmt(n) { return n.toLocaleString(undefined, { maximumFractionDigits: 0 }); }
 
+  function escapeHtml(value) {
+    return String(value).replace(/[&<>"']/g, ch => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[ch]);
+  }
+
   // --- Demo mode ---
   let demoModeActive = false;
 
@@ -1325,6 +1345,43 @@
       html += '<div class="dash-card summary-card ' + paceClass + '"><div class="label">' + paceLabel + '</div><div class="value">' + paceValue + ' RUB</div></div>';
     }
     html += '</div>';
+
+    // Compact limits overview for quick scanning
+    const limitRows = data.categories
+      .filter(cat => cat.planned > 0 || cat.actual > 0)
+      .map(cat => {
+        let catActual = cat.actual;
+        if (filtering) {
+          catActual = Math.round((cat.expenses || [])
+            .filter(e => e.spending_type && activeSpendingTypes.has(e.spending_type))
+            .reduce((s, e) => s + e.amount, 0) * 100) / 100;
+        }
+        const catDiff = Math.round((cat.planned - catActual) * 100) / 100;
+        const pct = cat.planned > 0 ? Math.round(catActual / cat.planned * 100) : null;
+        const status = cat.planned > 0 && catActual > cat.planned
+          ? 'over'
+          : (pct !== null && pct >= 80 ? 'warn' : 'ok');
+        const statusLabel = status === 'over' ? 'OVER' : status === 'warn' ? 'WATCH' : 'OK';
+        return '<tr><td>' + escapeHtml(cat.category) + '</td>'
+          + '<td class="num">' + fmt(cat.planned) + '</td>'
+          + '<td class="num">' + fmt(catActual) + '</td>'
+          + '<td class="num ' + diffClass(catDiff) + '">' + (catDiff >= 0 ? '+' : '') + fmt(catDiff) + '</td>'
+          + '<td class="num">' + (pct === null ? '—' : pct + '%') + '</td>'
+          + '<td><span class="limit-status-' + status + '">' + statusLabel + '</span></td></tr>';
+      }).join('');
+    if (limitRows) {
+      html += '<div class="limits-overview"><h3>Limits overview</h3>';
+      html += '<table class="limits-table"><thead><tr>'
+        + '<th>Category</th><th class="num">Limit</th><th class="num">Actual</th>'
+        + '<th class="num">Remaining</th><th class="num">Used</th><th>Status</th>'
+        + '</tr></thead><tbody>' + limitRows;
+      html += '<tr class="limits-total"><td>Total</td>'
+        + '<td class="num">' + fmt(displayPlanned) + '</td>'
+        + '<td class="num">' + fmt(displayActual) + '</td>'
+        + '<td class="num ' + diffClass(displayDiff) + '">' + (displayDiff >= 0 ? '+' : '') + fmt(displayDiff) + '</td>'
+        + '<td class="num">' + (displayPlanned > 0 ? Math.round(displayActual / displayPlanned * 100) + '%' : '—') + '</td>'
+        + '<td></td></tr></tbody></table></div>';
+    }
 
     // Cumulative spending chart
     html += '<div class="budget-spend-chart"><canvas id="budgetSpendChart"></canvas></div>';

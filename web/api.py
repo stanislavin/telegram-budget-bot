@@ -410,6 +410,102 @@ def expenses():
         return jsonify({"error": str(e)}), 500
 
 
+@api_bp.route("/api/expenses", methods=["POST"])
+def create_expense():
+    """Create an expense from a JSON payload."""
+    try:
+        body = request.get_json(silent=True)
+        if not body:
+            return jsonify({"error": "JSON body required"}), 400
+
+        raw_amount = body.get("amount")
+        if isinstance(raw_amount, bool):
+            return jsonify({"error": "amount must be a positive number"}), 400
+        if isinstance(raw_amount, str):
+            raw_amount = raw_amount.strip().replace(",", ".")
+        try:
+            amount = float(raw_amount)
+        except (TypeError, ValueError):
+            return jsonify({"error": "amount must be a positive number"}), 400
+        if amount <= 0:
+            return jsonify({"error": "amount must be a positive number"}), 400
+
+        currency = str(body.get("currency", "")).strip().upper()
+        if currency not in {"RUB", "EUR", "RSD", "USD"}:
+            return jsonify({"error": "currency must be one of: RUB, EUR, RSD, USD"}), 400
+
+        category = str(body.get("category", "")).strip().lower()
+        if not category:
+            return jsonify({"error": "category is required"}), 400
+        if len(category) > 100:
+            return jsonify({"error": "category is too long"}), 400
+
+        description = str(body.get("description") or "").strip()
+        if len(description) > 1000:
+            return jsonify({"error": "description is too long"}), 400
+
+        spending_type = body.get("spending_type")
+        if spending_type is not None:
+            spending_type = str(spending_type).strip().lower() or None
+            if spending_type and spending_type not in {"need", "want", "invest", "wellbeing"}:
+                return jsonify({"error": "invalid spending_type"}), 400
+
+        planned = body.get("planned", True)
+        if not isinstance(planned, bool):
+            return jsonify({"error": "planned must be a boolean"}), 400
+
+        timestamp = datetime.now()
+        raw_timestamp = body.get("timestamp")
+        if raw_timestamp:
+            try:
+                timestamp = datetime.fromisoformat(str(raw_timestamp).replace(" ", "T"))
+            except ValueError:
+                return jsonify({"error": "timestamp must be ISO format YYYY-MM-DD HH:MM"}), 400
+            if timestamp.tzinfo is not None:
+                return jsonify({"error": "timestamp must not include a timezone"}), 400
+
+        pool = _run(_get_web_pool())
+        _run(_ensure_spending_type_column(pool))
+        _run(_ensure_planned_column(pool))
+        row = _run(
+            pool.fetchrow(
+                """
+                INSERT INTO expenses
+                    (timestamp, amount, currency, category, description, source_file,
+                     spending_type, planned)
+                VALUES ($1, $2, $3, $4, $5, 'api', $6, $7)
+                RETURNING id, timestamp
+                """,
+                timestamp,
+                amount,
+                currency,
+                category,
+                description,
+                spending_type,
+                planned,
+            )
+        )
+        if row is None:
+            raise RuntimeError("Expense insert returned no row")
+
+        return jsonify(
+            {
+                "ok": True,
+                "id": row["id"],
+                "timestamp": row["timestamp"].strftime("%Y-%m-%d %H:%M"),
+                "amount": amount,
+                "currency": currency,
+                "category": category,
+                "description": description,
+                "spending_type": spending_type,
+                "planned": planned,
+            }
+        ), 201
+    except Exception as e:
+        logger.error(f"Error creating expense: {e}", exc_info=True)
+        return jsonify({"error": str(e)}), 500
+
+
 _BUDGET_TABLE_CREATED = False
 _due_day_col_ensured = False
 

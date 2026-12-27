@@ -366,6 +366,78 @@ class TestExpenses:
         assert "error" in json.loads(response.data)
 
 
+# ---------- POST /api/expenses ----------
+
+
+class TestCreateExpense:
+    def test_creates_expense(self, client):
+        test_client, mock_pool = client
+        mock_pool.fetch = MagicMock(
+            return_value={"id": 123, "timestamp": datetime(2025, 1, 15, 12, 30)}
+        )
+        response = test_client.post(
+            "/api/expenses",
+            json={
+                "amount": "1200,50",
+                "currency": "rub",
+                "category": " Eating Out ",
+                "description": " lunch ",
+                "spending_type": "need",
+                "planned": False,
+                "timestamp": "2025-01-15 12:30",
+            },
+        )
+        assert response.status_code == 201
+        data = json.loads(response.data)
+        assert data == {
+            "ok": True,
+            "id": 123,
+            "timestamp": "2025-01-15 12:30",
+            "amount": 1200.5,
+            "currency": "RUB",
+            "category": "eating out",
+            "description": "lunch",
+            "spending_type": "need",
+            "planned": False,
+        }
+        args = mock_pool.fetchrow.call_args[0]
+        assert args[1] == datetime(2025, 1, 15, 12, 30)
+        assert args[2] == 1200.5
+        assert args[3] == "RUB"
+        assert args[4] == "eating out"
+        assert args[5] == "lunch"
+        assert args[6] == "need"
+        assert args[7] is False
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {"currency": "RUB", "category": "food"},
+            {"amount": -1, "currency": "RUB", "category": "food"},
+            {"amount": 100, "currency": "GBP", "category": "food"},
+            {"amount": 100, "currency": "RUB"},
+            {"amount": 100, "currency": "RUB", "category": "food", "spending_type": "other"},
+            {"amount": 100, "currency": "RUB", "category": "food", "planned": "yes"},
+            {"amount": 100, "currency": "RUB", "category": "food", "timestamp": "bad"},
+        ],
+    )
+    def test_validation_errors(self, client, payload):
+        test_client, _ = client
+        response = test_client.post("/api/expenses", json=payload)
+        assert response.status_code == 400
+        assert "error" in json.loads(response.data)
+
+    def test_db_error_returns_500(self, client):
+        test_client, mock_pool = client
+        mock_pool.fetch = MagicMock(side_effect=Exception("db down"))
+        response = test_client.post(
+            "/api/expenses",
+            json={"amount": 100, "currency": "RUB", "category": "food"},
+        )
+        assert response.status_code == 500
+        assert "error" in json.loads(response.data)
+
+
 # ---------- GET / (dashboard) ----------
 
 
@@ -382,6 +454,12 @@ class TestDashboard:
         response = test_client.get("/")
         assert b'type="month"' in response.data
         assert b'type="date"' not in response.data
+
+    def test_index_includes_limits_overview(self, client):
+        test_client, _ = client
+        response = test_client.get("/")
+        assert b"limits-overview" in response.data
+        assert b"Limits overview" in response.data
 
 
 # ---------- GET /api/budget ----------
@@ -1073,6 +1151,7 @@ class TestAdminGate:
         mock_pool.fetch = MagicMock(return_value=[])
         with self._env():
             assert test_client.get("/api/expenses?from=2026-12-01&to=2026-12-05").status_code == 401
+            assert test_client.post("/api/expenses", json={}).status_code == 401
             assert test_client.get("/api/trends?from=2026-12-01&to=2026-12-05").status_code == 401
             assert test_client.get("/api/budget?month=2026-12").status_code == 401
             assert test_client.get("/api/categories").status_code == 401
