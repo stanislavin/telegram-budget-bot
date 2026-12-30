@@ -37,6 +37,9 @@ from util.telegram import (
     PROCESSED_EXPENSE_TTL_SECONDS,
     _get_recent_commits_info,
     _get_bot_info_text,
+    _format_budget_compact,
+    _format_budget_details,
+    _budget_keyboard,
 )
 from util.message_queue import _chat_queues, _chat_workers
 
@@ -1221,3 +1224,79 @@ async def test_button_callback_expenses_pick_category_action(mock_update, mock_c
         await button_callback(update, mock_context)
 
     assert mock_msg.edit_text.called
+
+
+def _budget_test_data():
+    return {
+        'total_planned': 447250,
+        'total_actual': 377260.84,
+        'categories': [
+            {'category': 'education', 'planned': 100000, 'actual': 118819},
+            {'category': 'transport', 'planned': 17000, 'actual': 7339},
+            {'category': 'whatever', 'planned': 20000, 'actual': 0},
+        ],
+    }
+
+
+def test_budget_compact_format():
+    text = _format_budget_compact(_budget_test_data(), '2026-12')
+    assert '447 250' in text
+    assert 'education +18 819' in text
+    assert 'Осталось' in text
+
+
+def test_budget_compact_flags_unplanned_spending():
+    data = _budget_test_data()
+    data['categories'].append({'category': 'entertainment', 'planned': 0, 'actual': 51843})
+    text = _format_budget_compact(data, '2026-12')
+    assert 'entertainment без лимита' in text
+
+
+def test_budget_details_format():
+    text = _format_budget_details(_budget_test_data(), '2026-12')
+    assert 'education' in text
+    assert 'transport' in text
+    assert '118 819 / 100 000' in text
+
+
+def test_budget_keyboard_callback():
+    markup = _budget_keyboard()
+    assert markup.inline_keyboard[0][0].callback_data == 'action:budget_details'
+
+
+@pytest.mark.asyncio
+async def test_button_callback_budget_details(mock_update, mock_context):
+    mock_msg = MagicMock()
+    update = Update(
+        1,
+        callback_query=CallbackQuery(
+            'test',
+            from_user=mock_update.effective_user,
+            message=mock_msg,
+            data='action:budget_details',
+            chat_instance='test',
+        ),
+    )
+    with patch('util.telegram._send_budget_details', new_callable=AsyncMock) as mock_send, \
+         patch('telegram.CallbackQuery.answer', new_callable=AsyncMock):
+        await button_callback(update, mock_context)
+    mock_send.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_button_callback_budget_compact(mock_update, mock_context):
+    mock_msg = MagicMock()
+    update = Update(
+        1,
+        callback_query=CallbackQuery(
+            'test',
+            from_user=mock_update.effective_user,
+            message=mock_msg,
+            data='action:budget_compact',
+            chat_instance='test',
+        ),
+    )
+    with patch('util.telegram._send_budget_compact', new_callable=AsyncMock) as mock_send, \
+         patch('telegram.CallbackQuery.answer', new_callable=AsyncMock):
+        await button_callback(update, mock_context)
+    mock_send.assert_called_once()

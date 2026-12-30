@@ -7,6 +7,7 @@ import os
 import subprocess
 import random
 import requests
+from datetime import datetime
 from telegram import (
     Update,
     InlineKeyboardButton,
@@ -310,13 +311,15 @@ async def auto_confirm_expense(expense_id: str, context: ContextTypes.DEFAULT_TY
             type_line = f"\nType: {spending_type}" if spending_type else ""
 
             joke = random.choice(JOKES)
+            budget_text = await _budget_compact_text()
             final_text = (
                 f"⏱️ Auto-confirmed: {expense_data['amount']} {expense_data['currency']} - "
                 f"{expense_data['category']} - {expense_data['description']}{type_line}\n\n"
                 f"💸 Total spent today: {totals_str}\n\n"
+                f"{budget_text}\n\n"
                 f"{joke}"
             )
-            await status_message.edit_text(final_text)
+            await status_message.edit_text(final_text, reply_markup=_budget_keyboard())
             _remember_processed_expense(expense_id, final_text)
         else:
             final_text = f"❌ Error auto-saving to database: {error}"
@@ -478,6 +481,156 @@ def format_daily_totals(currency_totals: dict) -> str:
     return ", ".join(f"{amount:.2f} {cur}" for cur, amount in currency_totals.items())
 
 
+def _rub(value) -> str:
+    """Format a RUB amount for Telegram messages."""
+    return f"{float(value or 0):,.0f}".replace(',', ' ')
+
+
+def _budget_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton("📋 Подробно", callback_data="action:budget_details")
+    ]])
+
+
+async def _fetch_budget_status(month: str) -> dict | None:
+    """Fetch budget data through the same API used by the dashboard."""
+    base_url = SERVICE_URL.rstrip('/').replace('0.0.0.0', '127.0.0.1')
+    headers = {}
+    token = os.getenv('ADMIN_API_TOKEN')
+    if token:
+        headers['X-Admin-Token'] = token
+    try:
+        response = await asyncio.to_thread(
+            requests.get,
+            f'{base_url}/api/budget?month={month}',
+            headers=headers,
+            timeout=10,
+        )
+        response.raise_for_status()
+        return response.json()
+    except Exception as e:
+        logger.warning(f"Failed to fetch budget status: {e}")
+        return None
+
+
+def _budget_rows(data: dict) -> list[dict]:
+    rows = []
+    for cat in data.get('categories', []):
+        planned = float(cat.get('planned') or 0)
+        actual = float(cat.get('actual') or 0)
+        if planned <= 0 and actual <= 0:
+            continue
+        diff = planned - actual
+        pct = actual / planned * 100 if planned > 0 else None
+        if actual > 0 and planned <= 0:
+            status = 'over'
+        elif planned > 0 and actual > planned:
+            status = 'over'
+        elif pct is not None and pct >= 80:
+            status = 'warn'
+        else:
+            status = 'ok'
+        rows.append({
+            'category': cat.get('category', ''),
+            'planned': planned,
+            'actual': actual,
+            'diff': diff,
+            'pct': pct,
+            'status': status,
+        })
+    return rows
+
+
+def _format_budget_compact(data: dict, month: str) -> str:
+    rows = _budget_rows(data)
+    total_planned = float(data.get('total_planned') or 0)
+    total_actual = float(data.get('total_actual') or 0)
+    total_diff = total_planned - total_actual
+    total_pct = total_actual / total_planned * 100 if total_planned > 0 else 0
+    if not rows:
+        return f"📊 Лимиты на {month} не установлены"
+    lines = [
+        f"📊 Лимиты на {month}: {_rub(total_actual)} / {_rub(total_planned)} ₽ ({total_pct:.0f}%)",
+        f"Осталось: {_rub(total_diff)} ₽",
+    ]
+    alerts = [row for row in rows if row['status'] != 'ok']
+    alerts.sort(key=lambda row: (row['status'] == 'over', row['planned'] <= 0, abs(row['diff'])), reverse=True)
+    if not alerts:
+        lines.append("✅ По категориям превышений нет")
+    else:
+        parts = []
+        for row in alerts[:4]:
+            if row['status'] == 'over':
+                if row['planned'] <= 0:
+                    parts.append(f"{row['category']} без лимита (+{_rub(row['actual'])} ₽)")
+                else:
+                    parts.append(f"{row['category']} +{_rub(abs(row['diff']))} ₽")
+            else:
+                parts.append(f"{row['category']} {row['pct']:.0f}%")
+        lines.append("⚠️ " + "; ".join(parts))
+        if len(alerts) > 4:
+            lines.append(f"… и ещё {len(alerts) - 4}")
+    return "\n".join(lines)
+
+
+def _format_budget_details(data: dict, month: str) -> str:
+    rows = _budget_rows(data)
+    total_planned = float(data.get('total_planned') or 0)
+    total_actual = float(data.get('total_actual') or 0)
+    total_diff = total_planned - total_actual
+    total_pct = total_actual / total_planned * 100 if total_planned > 0 else 0
+    lines = [
+        f"📊 Лимиты на {month}",
+        f"Итого: {_rub(total_actual)} / {_rub(total_planned)} ₽ ({total_pct:.0f}%)",
+        f"Осталось: {_rub(total_diff)} ₽",
+        "",
+    ]
+    if not rows:
+        lines.append("Лимиты не установлены")
+        return "\n".join(lines)
+    rows.sort(key=lambda row: (row['status'] == 'ok', -(row['pct'] or 0), row['category']))
+    for row in rows:
+        icon = {'over': '❌', 'warn': '⚠️', 'ok': '✅'}[row['status']]
+        if row['planned'] <= 0 and row['actual'] > 0:
+            pct_text = 'без лимита'
+        else:
+            pct_text = f"{row['pct']:.0f}%" if row['pct'] is not None else '—'
+        lines.append(
+            f"{icon} {row['category']}: {_rub(row['actual'])} / {_rub(row['planned'])} ₽ "
+            f"({pct_text}), остаток {_rub(row['diff'])} ₽"
+        )
+    return "\n".join(lines)
+
+
+async def _budget_compact_text() -> str:
+    month = datetime.now().strftime('%Y-%m')
+    data = await _fetch_budget_status(month)
+    if data is None:
+        return "📊 Лимиты: не удалось получить данные"
+    return _format_budget_compact(data, month)
+
+
+async def _send_budget_details(query):
+    month = datetime.now().strftime('%Y-%m')
+    data = await _fetch_budget_status(month)
+    if data is None:
+        await query.message.reply_text("❌ Не удалось получить лимиты. Попробуйте ещё раз.")
+        return
+    keyboard = InlineKeyboardMarkup([[
+        InlineKeyboardButton("⬅️ Кратко", callback_data="action:budget_compact")
+    ]])
+    await query.message.reply_text(
+        _format_budget_details(data, month), reply_markup=keyboard
+    )
+
+
+async def _send_budget_compact(query):
+    month = datetime.now().strftime('%Y-%m')
+    data = await _fetch_budget_status(month)
+    text = _format_budget_compact(data, month) if data is not None else "❌ Не удалось получить лимиты"
+    await query.message.edit_text(text, reply_markup=_budget_keyboard())
+
+
 async def _handle_openrouter_retry(query, expense_id, update, context):
     """Handle manual retry for OpenRouter API call."""
     if not query.message or not query.message.reply_to_message:
@@ -572,10 +725,12 @@ async def _handle_sheet_retry(query, expense_id):
         type_line = f"\nType: {spending_type}" if spending_type else ""
 
         joke = random.choice(JOKES)
+        budget_text = await _budget_compact_text()
         final_text = (
             f"✅ Saved: {expense_data['amount']} {expense_data['currency']} - "
             f"{expense_data['category']} - {expense_data['description']}{type_line}\n\n"
             f"💸 Total spent today: {totals_str}\n\n"
+            f"{budget_text}\n\n"
             f"{joke}"
         )
     else:
@@ -593,7 +748,7 @@ async def _handle_sheet_retry(query, expense_id):
         await query.edit_message_text(final_text, reply_markup=reply_markup)
 
     if success:
-        await query.edit_message_text(final_text)
+        await query.edit_message_text(final_text, reply_markup=_budget_keyboard())
     auto_confirm_tasks.pop(expense_id, None)
     if success:
         pending_expenses.pop(expense_id, None)
@@ -638,13 +793,15 @@ async def _handle_confirm(query, expense_id, expense_data):
         type_line = f"\nType: {spending_type}" if spending_type else ""
 
         joke = random.choice(JOKES)
+        budget_text = await _budget_compact_text()
         final_text = (
             f"✅ Saved: {expense_data['amount']} {expense_data['currency']} - "
             f"{expense_data['category']} - {expense_data['description']}{type_line}\n\n"
             f"💸 Total spent today: {totals_str}\n\n"
+            f"{budget_text}\n\n"
             f"{joke}"
         )
-        await query.edit_message_text(final_text)
+        await query.edit_message_text(final_text, reply_markup=_budget_keyboard())
     else:
         final_text = f"❌ Error saving to database: {error}"
 
@@ -752,6 +909,14 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "Select a category to filter by:",
             reply_markup=_category_picker_keyboard(),
         )
+        return
+
+    if action == "budget_details":
+        await _send_budget_details(query)
+        return
+
+    if action == "budget_compact":
+        await _send_budget_compact(query)
         return
 
     # Actions that require a pending expense and lock

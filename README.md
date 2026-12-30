@@ -38,6 +38,7 @@ python bot.py
 - Paste the same text you would send in Telegram, click **Analyze with AI**, adjust fields if needed, then **Save to Google Sheets** (totals for today are shown after saving).
 - To run the web form without Telegram polling, set `RUN_TELEGRAM_BOT=false` in `.env` before starting `python bot.py`.
 - The **Budget** tab includes a **Limits overview** table: category, monthly limit, actual spending, remaining amount, percentage used, and status.
+- After saving an expense in Telegram, the bot shows a compact monthly limits summary with a **Подробно** button. The button opens a detailed category-by-category breakdown in a new message.
 - `POST /api/expenses` creates an expense from JSON. It requires the admin token and accepts `amount`, `currency` (`RUB`, `EUR`, `RSD`, `USD`), `category`, optional `description`, `spending_type` (`need`, `want`, `invest`, `wellbeing`), `planned` (boolean), and optional naive ISO `timestamp` (`YYYY-MM-DD HH:MM`).
 
 ```json
