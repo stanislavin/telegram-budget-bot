@@ -140,6 +140,38 @@ async def test_process_with_openrouter_invalid_currency_defaults_to_rub(mock_ope
     mock_openrouter_response_invalid_currency.assert_called_once()
 
 @pytest.mark.asyncio
+async def test_process_with_openrouter_forces_rub_when_message_has_no_currency():
+    """A model must not invent EUR when the user did not specify a currency."""
+    with patch('requests.post') as mock_post:
+        mock_response = MagicMock()
+        mock_response.status_code = 200
+        mock_response.json.return_value = {
+            'choices': [{'message': {'content': '2062.00,EUR,toys,want,фигурки время приключений'}}]
+        }
+        mock_post.return_value = mock_response
+        result, error = await process_with_openrouter('2062 фигурки время приключений')
+    assert error is None
+    data, _ = result
+    assert data[1] == 'RUB'
+
+
+@pytest.mark.asyncio
+async def test_process_with_openrouter_uses_explicit_message_currency():
+    """An explicit currency in the message overrides an incorrect model response."""
+    with patch('requests.post') as mock_post:
+        mock_response = MagicMock()
+        mock_response.status_code = 200
+        mock_response.json.return_value = {
+            'choices': [{'message': {'content': '90.00,RUB,sport,wellbeing,беговой тренер'}}]
+        }
+        mock_post.return_value = mock_response
+        result, error = await process_with_openrouter('90 EUR беговой тренер')
+    assert error is None
+    data, _ = result
+    assert data[1] == 'EUR'
+
+
+@pytest.mark.asyncio
 async def test_process_with_openrouter_api_error(mock_openrouter_error_response):
     """Test OpenRouter API error handling."""
     message = "some message"

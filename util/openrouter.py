@@ -1,6 +1,7 @@
 import logging
 import requests
 import asyncio
+import re
 
 from util.config import (
     OPENROUTER_API_KEY,
@@ -20,9 +21,27 @@ from util.retry_handler import with_retry
 logger = logging.getLogger(__name__)
 
 # Define supported currencies
-SUPPORTED_CURRENCIES = {'RSD', 'EUR', 'RUB'}
+SUPPORTED_CURRENCIES = {'RSD', 'EUR', 'RUB', 'USD'}
 
 VALID_SPENDING_TYPES = {'need', 'want', 'invest', 'wellbeing'}
+
+
+def _currency_from_message(message: str) -> str | None:
+    """Extract an explicitly stated currency from the user's message."""
+    text = message.upper()
+    for code in ('RUB', 'EUR', 'RSD', 'USD'):
+        if re.search(rf'\b{code}\b', text):
+            return code
+    lowered = message.lower()
+    if '€' in message:
+        return 'EUR'
+    if '₽' in message or 'руб' in lowered:
+        return 'RUB'
+    if 'динар' in lowered:
+        return 'RSD'
+    if '$' in message:
+        return 'USD'
+    return None
 
 
 def _call_chat_completion(url, headers, model, messages, timeout=30):
@@ -148,6 +167,22 @@ async def process_with_openrouter(message: str) -> tuple:
                 _call_chat_completion, url, headers, model, messages, timeout
             )
             parsed_data = _parse_openrouter_response(content)
+            explicit_currency = _currency_from_message(message)
+            if explicit_currency is None:
+                # Never let the model invent a currency when the user did not state one.
+                if parsed_data[1] != 'RUB':
+                    logger.warning(
+                        "No currency in message; overriding model currency %s with RUB",
+                        parsed_data[1],
+                    )
+                parsed_data = (parsed_data[0], 'RUB', *parsed_data[2:])
+            elif parsed_data[1] != explicit_currency:
+                logger.warning(
+                    "Model currency %s does not match message currency %s; using message currency",
+                    parsed_data[1],
+                    explicit_currency,
+                )
+                parsed_data = (parsed_data[0], explicit_currency, *parsed_data[2:])
             return parsed_data, used_model
         except Exception as e:
             logger.error(f"Error with model {model}: {str(e)}")
