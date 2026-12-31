@@ -67,6 +67,13 @@
   .skeleton { color: var(--muted); font-size: 14px; padding: 20px 0; text-align: center; }
   .denied { text-align: center; padding: 40px 16px; }
   .denied .big { font-size: 40px; margin-bottom: 10px; }
+  .limit-group { margin-top: 16px; }
+  .limit-group summary { cursor: pointer; padding-block: 4px; }
+  .limit-group summary::marker { color: var(--accent); }
+  .limit-group ul { padding: 0; margin: 6px 0; }
+  .limit-group li { display: flex; justify-content: space-between; gap: 12px; border-top: 1px solid var(--border); padding: 10px 0; font-size: 14px; overflow-wrap: anywhere; }
+  .limit-group li span:last-child { text-align: right; font-variant-numeric: tabular-nums; flex-shrink: 0; max-width: 48%; }
+  .limit-group small { display: block; color: var(--muted); margin-top: 3px; }
 </style>
 </head>
 <body>
@@ -222,9 +229,18 @@ function renderBudget(bud) {
       const left = c.planned - c.actual;
       const pct = Math.round(100 * usage(c));
       const label = !c.planned ? 'Без лимита' : (left < 0 ? 'Сверх лимита ' : 'Осталось ') + fmt(Math.abs(left));
-      return `<div style="margin-top:16px"><b>${escapeHtml(c.category)}</b>
-        <div class="bar"><i class="${left < 0 ? 'over' : ''}" style="width:${c.planned ? Math.min(100,pct) : 0}%"></i></div>
-        <div class="row" style="flex-wrap:wrap;gap:4px"><span>${fmt(c.actual)}${c.planned ? ' / '+fmt(c.planned)+' · '+pct+'%' : ''}</span><span>${label}</span></div></div>`;
+      const expenses = [...(c.expenses || [])].sort((x,y) => y.timestamp.localeCompare(x.timestamp));
+      const items = expenses.map(e => {
+        const date = e.timestamp.slice(0,10).split('-').reverse().join('.');
+        const original = e.orig_currency && e.orig_currency !== 'RUB'
+          ? `<small>${escapeHtml(e.orig_amount)} ${escapeHtml(e.orig_currency)}</small>` : '';
+        return `<li><span>${escapeHtml(e.description || 'Без описания')}<small>${escapeHtml(date)}</small></span>
+          <span>${Number(e.amount).toLocaleString('ru-RU',{maximumFractionDigits:2})} ₽${original}</span></li>`;
+      }).join('');
+      return `<details class="limit-group"><summary><b>${escapeHtml(c.category)}</b> · ${expenses.length}
+        <span class="bar" style="display:block"><i class="${left < 0 ? 'over' : ''}" style="width:${c.planned ? Math.min(100,pct) : 0}%"></i></span>
+        <span class="row" style="flex-wrap:wrap;gap:4px"><span>${fmt(c.actual)}${c.planned ? ' / '+fmt(c.planned)+' · '+pct+'%' : ''}</span><span>${label}</span></span></summary>
+        ${items ? `<ul>${items}</ul>` : '<small>В этом месяце трат нет</small>'}</details>`;
     }).join('');
   if (!plan) {
     planWrap.classList.add('hidden'); deltaWrap.classList.add('hidden'); barWrap.classList.add('hidden');
