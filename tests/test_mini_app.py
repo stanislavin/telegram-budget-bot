@@ -141,6 +141,21 @@ class TestChartsPage:
 
 
 class TestMiniAppApiGate:
+    def test_expense_editor(self):
+        client, pool = _mini_app_client()
+        path = '/api/telegram/expenses/42'
+        body = {'category': 'transport', 'description': 'такси'}
+        with patch('util.telegram_auth.TELEGRAM_BOT_TOKEN', TOKEN), patch.dict('os.environ', {'TELEGRAM_USER_IDS': str(UID)}), patch('web.api._run', side_effect=[pool, False, {'id': 42}, pool, False, {'id': 42}]):
+            owner = {'X-Telegram-Init-Data': _init_data()}
+            other = {'X-Telegram-Init-Data': _init_data(user_id=UID + 1)}
+            assert client.patch(path, json=body).status_code == 403
+            assert client.delete(path, headers=other, json={'confirm': True}).status_code == 403
+            assert client.delete(path, headers=owner, json={}).status_code == 400
+            assert client.patch(path, headers=owner, json=body).status_code == 200
+            assert pool.fetchrow.call_args.args[1:] == (42, 'transport', 'такси')
+            assert client.delete(path, headers=owner, json={'confirm': True}).status_code == 200
+            assert pool.fetchrow.call_args.args[1:] == (42,)
+
     def test_allows_trends_for_owner(self):
         client, mock_pool = _mini_app_client()
         with patch("util.telegram_auth.TELEGRAM_BOT_TOKEN", TOKEN), \

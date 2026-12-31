@@ -72,8 +72,18 @@
   .limit-group summary::marker { color: var(--accent); }
   .limit-group ul { padding: 0; margin: 6px 0; }
   .limit-group li { display: flex; justify-content: space-between; gap: 12px; border-top: 1px solid var(--border); padding: 10px 0; font-size: 14px; overflow-wrap: anywhere; }
-  .limit-group li span:last-child { text-align: right; font-variant-numeric: tabular-nums; flex-shrink: 0; max-width: 48%; }
+  .limit-group li span:last-of-type { text-align: right; font-variant-numeric: tabular-nums; flex-shrink: 0; max-width: 48%; }
   .limit-group small { display: block; color: var(--muted); margin-top: 3px; }
+  .limit-group li { position:relative; padding-right:28px; min-height:32px; }
+  .edit-expense { position:absolute; inset:0; width:100%; border:0; background:transparent; color:var(--accent); text-align:right; font-size:20px; cursor:pointer; }
+  #editor { width:min(390px,92vw); box-sizing:border-box; background:var(--card); color:var(--text); border:0; border-radius:20px; padding:20px; overflow-wrap:anywhere; }
+  #editor::backdrop { background:#10182788; }
+  #editor h3 { margin:0; }
+  #editor label { display:block; color:var(--muted); font-size:14px; }
+  #editor :is(textarea,select,button) { box-sizing:border-box; width:100%; padding:12px; border:1px solid var(--border); border-radius:10px; background:var(--bg); color:var(--text); font:inherit; font-size:16px; margin:5px 0 10px; }
+  #editor #save { background:var(--accent); color:white; }
+  #editor :is(#remove,#confirmDelete,#editError) { color:var(--danger); }
+  #editor button:disabled { opacity:.5; }
 </style>
 </head>
 <body>
@@ -126,6 +136,17 @@
   </div>
 </div>
 
+<dialog id="editor" aria-labelledby="editTitle">
+  <h3 id="editTitle">Изменить трату</h3><p id="receipt"></p>
+  <form id="fields">
+    <label>Категория<select id="category"></select></label>
+    <label>Описание<textarea id="description" rows="3" maxlength="1000"></textarea></label>
+    <button id="save">Сохранить</button>
+    <button type="button" id="remove">Удалить трату</button>
+  </form>
+  <button id="confirmDelete" hidden>Да, удалить навсегда</button>
+  <button id="cancel">Отмена</button><div role="alert" id="editError"></div>
+</dialog>
 <script>
 const tg = window.Telegram && window.Telegram.WebApp;
 const COLORS = ['#4f46e5','#f59e0b','#10b981','#ef4444','#3b82f6','#8b5cf6','#ec4899','#14b8a6','#f97316','#64748b','#84cc16','#06b6d4'];
@@ -215,7 +236,69 @@ function totalOf(rows) {
   return (rows || []).reduce((s, r) => s + Number(r.total || 0), 0);
 }
 
+const byId = id => document.getElementById(id);
+const editor = byId('editor');
+let selected, busy = false;
+function deleting(yes) {
+  byId('fields').hidden = yes;
+  byId('confirmDelete').hidden = !yes;
+  byId('editTitle').textContent = yes ? 'Удалить трату?' : 'Изменить трату';
+  byId('editError').textContent = '';
+}
+byId('cancel').onclick = () => byId('fields').hidden ? deleting(false) : editor.close();
+editor.oncancel = event => { if (busy) event.preventDefault(); };
+byId('remove').onclick = () => deleting(true);
+byId('fields').onsubmit = event => { event.preventDefault(); changeExpense(false); };
+byId('confirmDelete').onclick = () => changeExpense(true);
+async function changeExpense(remove) {
+  if (busy) return;
+  busy = true;
+  const category = byId('category').value;
+  const payload = remove ? {confirm:true} : {category, description:byId('description').value};
+  const controls = editor.querySelectorAll('button,select,textarea');
+  controls.forEach(x => x.disabled = true);
+  byId('editError').textContent = '';
+  try {
+    const response = await fetch('/api/telegram/expenses/'+selected.id, {
+      method: remove ? 'DELETE' : 'PATCH', headers: {'Content-Type':'application/json','X-Telegram-Init-Data':tg.initData},
+      body: JSON.stringify(payload)
+    });
+    if (!response.ok || !(await response.json()).ok) throw new Error();
+    editor.close();
+    byId('limits').textContent = 'Обновляем бюджет…';
+    await load();
+    for (const item of document.querySelectorAll('.limit-group')) {
+      if (item.querySelector('b').textContent === (remove ? selected.category : category)) {
+        item.open = true;
+        item.scrollIntoView({block:'nearest'});
+      }
+    }
+  } catch {
+    byId('editError').textContent = 'Не удалось подтвердить изменение. Переоткрой бюджет и проверь запись.';
+  } finally {
+    busy = false;
+    controls.forEach(x => x.disabled = false);
+  }
+}
+
 function renderBudget(bud) {
+  const choices = [...new Set([...bud.categories.map(c=>c.category), ...'bills|education|health|sport|transport|eating out|services|toys|presents|deliveries|essentials|home|extra|whatever'.split('|')])].sort();
+  byId('limits').onclick = event => {
+    const button = event.target.closest('.edit-expense');
+    if (!button) return;
+    for (const group of bud.categories) {
+      const e = group.expenses.find(x=>x.id === Number(button.dataset.id));
+      if (!e) continue;
+      selected = {...e,category:group.category};
+      byId('category').replaceChildren(...choices.map(x=>new Option(x,x)));
+      byId('category').value = group.category;
+      byId('description').value = e.description || '';
+      byId('receipt').textContent = `${e.orig_amount} ${e.orig_currency} · ${e.timestamp} · ${e.description || group.category}`;
+      deleting(false);
+      editor.showModal();
+      break;
+    }
+  };
   const spent = Number(bud.total_actual || 0);
   const plan = Number(bud.total_planned || 0);
   const cur = bud.currency || '₽';
@@ -235,7 +318,7 @@ function renderBudget(bud) {
         const original = e.orig_currency && e.orig_currency !== 'RUB'
           ? `<small>${escapeHtml(e.orig_amount)} ${escapeHtml(e.orig_currency)}</small>` : '';
         return `<li><span>${escapeHtml(e.description || 'Без описания')}<small>${escapeHtml(date)}</small></span>
-          <span>${Number(e.amount).toLocaleString('ru-RU',{maximumFractionDigits:2})} ₽${original}</span></li>`;
+          <span>${Number(e.amount).toLocaleString('ru-RU',{maximumFractionDigits:2})} ₽${original}</span>${Number.isSafeInteger(e.id) ? `<button class="edit-expense" data-id="${e.id}" aria-label="Изменить: ${escapeHtml(e.description || date)}">✎</button>` : ''}</li>`;
       }).join('');
       return `<details class="limit-group"><summary><b>${escapeHtml(c.category)}</b> · ${expenses.length}
         <span class="bar" style="display:block"><i class="${left < 0 ? 'over' : ''}" style="width:${c.planned ? Math.min(100,pct) : 0}%"></i></span>

@@ -160,12 +160,14 @@ def charts_page():
 @api_bp.before_request
 def _mini_app_gate():
     """For Mini App traffic (requests carrying Telegram initData), only allow
-    the read-only chart endpoints and only for the owner. Requests without
+    chart reads and explicitly owner-authorized edits and only for the owner. Requests without
     initData keep their existing behavior (desktop dashboard, no auth)."""
     raw = request.headers.get("X-Telegram-Init-Data")
     if not raw:
         return None
     endpoint = request.endpoint or ""
+    if endpoint == 'api.edit_from_telegram':
+        return None  # The handler requires an explicitly configured owner.
     if endpoint not in _MINI_APP_ALLOWED_ENDPOINTS:
         return jsonify({"error": "Forbidden for Mini App"}), 403
     if mini_app_denied(mini_app_user_id()):
@@ -187,7 +189,7 @@ def version():
 # When ADMIN_API_TOKEN is unset the gate is off (dev instances, tests).
 # Exceptions: /api/version stays open (deploy checks, health tooling), and
 # validated Telegram Mini App owner traffic (X-Telegram-Init-Data) passes —
-# _mini_app_gate above already restricts it to the read-only chart endpoints.
+# _mini_app_gate above already restricts it to chart reads and explicitly owner-authorized edits.
 
 _ADMIN_COOKIE = "admin_token"
 
@@ -230,7 +232,7 @@ def _admin_gate():
     if _admin_ok(supplied):
         return None
     # Mini App traffic with validated initData from the allowed user: let it
-    # through; the mini-app gate has already limited it to read-only endpoints.
+    # through; the mini-app gate has already limited it to permitted endpoints.
     if request.headers.get("X-Telegram-Init-Data") and not mini_app_denied(mini_app_user_id()):
         return None
     return jsonify({"error": "unauthorized"}), 401
@@ -771,7 +773,7 @@ def get_budget():
         _run(_ensure_spending_type_column(pool))
         _run(_ensure_planned_column(pool))
         expense_rows = _run(pool.fetch("""
-            SELECT e.category, e.timestamp, e.description, e.spending_type,
+            SELECT e.id, e.category, e.timestamp, e.description, e.spending_type,
                    COALESCE(e.planned, TRUE) AS planned,
                    e.amount AS orig_amount, e.currency AS orig_currency,
                    CASE
@@ -807,6 +809,7 @@ def get_budget():
             if st:
                 spending_type_totals[st] = spending_type_totals.get(st, 0) + amt
             expenses_by_cat.setdefault(cat, []).append({
+                "id": r["id"],
                 "timestamp": r["timestamp"].strftime("%Y-%m-%d %H:%M"),
                 "description": r["description"] or "",
                 "amount": amt,
@@ -1028,6 +1031,34 @@ def monthly_expenses():
     except Exception as e:
         logger.error(f"Error fetching monthly expenses: {e}", exc_info=True)
         return jsonify({"error": str(e)}), 500
+
+
+@api_bp.route('/api/telegram/expenses/<int:expense_id>', methods=['PATCH', 'DELETE'])
+def edit_from_telegram(expense_id: int):
+    from util.telegram_auth import INSECURE_SKIP_VALIDATION
+    if (INSECURE_SKIP_VALIDATION or not request.headers.get('X-Telegram-Init-Data')
+            or mini_app_user_id() not in _allowed_user_ids()):
+        return jsonify(error='Forbidden'), 403
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify(error='Expected JSON'), 400
+    if request.method == 'DELETE':
+        if body.get('confirm') is not True:
+            return jsonify(error='Confirmation required'), 400
+        sql, args = 'DELETE FROM expenses WHERE id=$1 RETURNING id', (expense_id,)
+    else:
+        cat, desc = body.get('category'), body.get('description')
+        if (not isinstance(cat, str) or not 0 < len(cat.strip()) <= 100
+                or not isinstance(desc, str) or len(desc) > 1000):
+            return jsonify(error='Invalid expense'), 400
+        sql = 'UPDATE expenses SET category=$2, description=$3 WHERE id=$1 RETURNING id'
+        args = expense_id, cat.strip(), desc.strip()
+    pool = _run(_get_web_pool())
+    if _run(_get_demo_mode(pool)):
+        return jsonify(error='Demo mode'), 403
+    if not _run(pool.fetchrow(sql, *args)):
+        return jsonify(error='Not found'), 404
+    return jsonify(ok=True)
 
 
 @api_bp.route("/api/expenses/<int:expense_id>", methods=["DELETE"])
