@@ -92,6 +92,7 @@
         <div class="bar"><i id="budgetBar"></i></div>
         <div class="row"><span id="budgetPct">—</span><span id="budgetTotal">—</span></div>
       </div>
+      <div id="limits"></div>
     </div>
     <div id="trendControls" class="hidden">
       <div class="seg">
@@ -194,15 +195,13 @@ async function load() {
 }
 
 async function loadMonth() {
-  const [y, m] = state.month.split('-').map(Number);
-  const last = new Date(y, m, 0).getDate();
-  const [catRes, bud] = await Promise.all([
-    api(`/api/trends?from=${state.month}-01&to=${state.month}-${String(last).padStart(2,'0')}&group_by=day&split=true&currency=RUB`),
-    api(`/api/budget?month=${state.month}&currency=RUB`).catch(() => ({})),
-  ]);
-  renderCategoryChart(catRes);
+  const month = state.month;
+  const bud = await api(`/api/budget?month=${month}&currency=RUB`);
+  if (month !== state.month || state.view !== 'month') return;
+  const rows = bud.categories.map(c => ({category:c.category, total:c.actual}));
   renderBudget(bud);
-  renderTopCats(catRes, totalOf(catRes));
+  renderTopCats(rows, bud.total_actual);
+  renderCategoryChart(rows.filter(row => row.total > 0));
 }
 
 function totalOf(rows) {
@@ -210,13 +209,23 @@ function totalOf(rows) {
 }
 
 function renderBudget(bud) {
-  const spent = Number(bud.total_spent || 0);
-  const plan = Number(bud.planned_total || 0);
+  const spent = Number(bud.total_actual || 0);
+  const plan = Number(bud.total_planned || 0);
   const cur = bud.currency || '₽';
   document.getElementById('sSpent').textContent = fmt(spent, cur);
   const planWrap = document.getElementById('sPlanWrap');
   const deltaWrap = document.getElementById('sDeltaWrap');
   const barWrap = document.getElementById('budgetBarWrap');
+  const usage = c => c.planned ? c.actual / c.planned : (c.actual ? Infinity : 0);
+  document.getElementById('limits').innerHTML = [...bud.categories]
+    .sort((a,b) => usage(b) - usage(a)).map(c => {
+      const left = c.planned - c.actual;
+      const pct = Math.round(100 * usage(c));
+      const label = !c.planned ? 'Без лимита' : (left < 0 ? 'Сверх лимита ' : 'Осталось ') + fmt(Math.abs(left));
+      return `<div style="margin-top:16px"><b>${escapeHtml(c.category)}</b>
+        <div class="bar"><i class="${left < 0 ? 'over' : ''}" style="width:${c.planned ? Math.min(100,pct) : 0}%"></i></div>
+        <div class="row" style="flex-wrap:wrap;gap:4px"><span>${fmt(c.actual)}${c.planned ? ' / '+fmt(c.planned)+' · '+pct+'%' : ''}</span><span>${label}</span></div></div>`;
+    }).join('');
   if (!plan) {
     planWrap.classList.add('hidden'); deltaWrap.classList.add('hidden'); barWrap.classList.add('hidden');
     return;
@@ -227,9 +236,9 @@ function renderBudget(bud) {
   const d = document.getElementById('sDelta');
   d.textContent = (delta >= 0 ? '+' : '−') + fmt(Math.abs(delta), cur);
   d.parentElement.className = 'sum ' + (delta >= 0 ? 'pos' : 'neg');
-  const pct = Math.min(100, plan ? Math.round(spent / plan * 100) : 0);
+  const pct = Math.round(spent / plan * 100);
   const bar = document.getElementById('budgetBar');
-  bar.style.width = pct + '%';
+  bar.style.width = Math.min(100, pct) + '%';
   bar.className = spent > plan ? 'over' : '';
   document.getElementById('budgetPct').textContent = pct + '% бюджета';
   document.getElementById('budgetTotal').textContent = fmt(spent, cur) + ' / ' + fmt(plan, cur);

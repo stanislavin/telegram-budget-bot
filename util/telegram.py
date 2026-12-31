@@ -13,7 +13,8 @@ from telegram import (
     InlineKeyboardMarkup,
     ReplyKeyboardMarkup,
     KeyboardButton,
-    BotCommand,
+    MenuButtonWebApp,
+    ReplyKeyboardRemove,
     WebAppInfo,
 )
 from telegram.ext import (
@@ -107,61 +108,14 @@ def load_categories():
 CATEGORIES = load_categories()
 
 
-def get_command_keyboard():
-    """Create a custom keyboard with primary buttons.
-    The menu button reveals additional commands."""
-    keyboard = [
-        [KeyboardButton("📅 Recent Expenses"), KeyboardButton("↩️ Undo last")],
-        [KeyboardButton("📱 Get App"), KeyboardButton("📋 Menu")],
-    ]
-    return ReplyKeyboardMarkup(keyboard, resize_keyboard=True)
-
-
-def get_full_command_keyboard():
-    """Full set of command buttons (previous layout)."""
-    keyboard = [
-        [KeyboardButton("💰 Add Expense")],
-        [KeyboardButton("📊 View Categories"), KeyboardButton("❓ Help")],
-        [KeyboardButton("📅 Recent Expenses"), KeyboardButton("💸 Today's Summary")],
-        [KeyboardButton("↩️ Undo last"), KeyboardButton("ℹ️ Bot Info")],
-        [KeyboardButton("🖥️ Dashboard"), KeyboardButton("📱 Get App")],
-    ]
-    return ReplyKeyboardMarkup(keyboard, resize_keyboard=True)
-
-
-def _charts_button(text: str = "📊 Мои траты — графики") -> InlineKeyboardMarkup:
-    """Inline keyboard with a single Mini App button opening /charts."""
-    return InlineKeyboardMarkup([[
-        InlineKeyboardButton(text, web_app=WebAppInfo(url=f"{SERVICE_URL}/charts"))
-    ]])
+def _dashboard():
+    return WebAppInfo(url=SERVICE_URL.rstrip('/') + '/charts/app')
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Send a message when the command /start is issued."""
     await update.message.reply_text(
-        "Hi! I'm your budget tracking bot. Send me messages in the format:\n"
-        "amount currency category description\n"
-        "Example: 25.50 USD food groceries",
-        reply_markup=get_command_keyboard(),
-    )
-    await update.message.reply_text(
-        "📊 Графики твоих трат — прямо здесь, в Telegram:",
-        reply_markup=_charts_button(),
-    )
-
-
-async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Send a message when the command /help is issued."""
-    await update.message.reply_text(
-        "Send me messages in the format:\n"
-        "amount currency category description\n"
-        "Example: 25.50 USD food groceries\n\n"
-        "Commands:\n"
-        "/summary - Get today's spending summary\n"
-        "/undo - Delete the last expense\n"
-        "/app - Get the Android app\n\n"
-        "Or use the buttons below to interact with me!",
-        reply_markup=get_command_keyboard(),
+        'Пиши траты прямо в чат. Лимиты и графики — в кнопке «Бюджет» рядом со строкой ввода.',
+        reply_markup=ReplyKeyboardRemove(),
     )
 
 
@@ -225,24 +179,6 @@ async def app_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     await update.message.reply_text(
         "APK not available yet. The latest build hasn't published a release."
-    )
-
-
-async def charts_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Send the Mini App button for spending charts."""
-    await update.message.reply_text(
-        "Нажми кнопку — графики откроются внутри Telegram:",
-        reply_markup=_charts_button(),
-    )
-
-
-async def dashboard_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Send the service URL link and the Mini App charts button."""
-    await update.message.reply_text(
-        f"🌐 <b>Service URL:</b>\n<code>{SERVICE_URL}</code>", parse_mode="HTML"
-    )
-    await update.message.reply_text(
-        "📊 Быстрый доступ к графикам:", reply_markup=_charts_button()
     )
 
 
@@ -485,7 +421,7 @@ def _rub(value) -> str:
 
 def _budget_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([[
-        InlineKeyboardButton("📋 Подробно", callback_data="action:budget_details")
+        InlineKeyboardButton("Бюджет", web_app=_dashboard())
     ]])
 
 
@@ -954,51 +890,19 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Handle incoming messages."""
     message = update.message.text
 
-    # Handle command keyboard buttons
-    if message == "💰 Add Expense":
-        await update.message.reply_text(
-            "Please send your expense in the format:\n"
-            "amount currency category description\n"
-            "Example: 25.50 USD food groceries"
-        )
-        return
-    elif message == "📊 View Categories":
-        categories_text = "Available categories:\n" + "\n".join(
-            f"- {cat}" for cat in CATEGORIES
-        )
-        await update.message.reply_text(categories_text)
-        return
-    elif message == "❓ Help":
-        await help_command(update, context)
-        return
-    elif message == "📅 Recent Expenses":
-        status_msg = await update.message.reply_text("🔄 Fetching recent expenses...")
-        await _send_filtered_expenses(status_msg)
-        return
-    elif message == "💸 Today's Summary":
-        await update.message.reply_text("🔄 Calculating today's expenses...")
-        summary_text, _ = await get_daily_summary_pg()
-        await update.message.reply_text(summary_text)
-        return
-    elif message == "↩️ Undo last":
-        await undo_command(update, context)
-        return
-    elif message == "ℹ️ Bot Info":
-        info_text = _get_bot_info_text()
-        await update.message.reply_text(info_text, parse_mode="HTML")
-        return
-    elif message == "📋 Menu":
-        # Show full set of hidden commands
-        await update.message.reply_text(
-            "Select a command:", reply_markup=get_full_command_keyboard()
-        )
-        return
-    elif message == "🖥️ Dashboard":
-        # Handle dashboard button
-        await dashboard_command(update, context)
-        return
-    elif message == "📱 Get App":
-        await app_command(update, context)
+    if message in {
+        '💰 Add Expense',
+        '📊 View Categories',
+        '❓ Help',
+        '📅 Recent Expenses',
+        "💸 Today's Summary",
+        '↩️ Undo last',
+        'ℹ️ Bot Info',
+        '📋 Menu',
+        '🖥️ Dashboard',
+        '📱 Get App',
+    }:
+        await start(update, context)
         return
 
     # Enqueue expense for sequential processing per chat
@@ -1167,23 +1071,19 @@ def _get_bot_info_text() -> str:
     )
 
 
-BOT_COMMANDS = [
-    BotCommand("start", "Start the bot"),
-    BotCommand("app", "Get the Android app (APK)"),
-    BotCommand("summary", "Today's spending summary"),
-    BotCommand("undo", "Delete the last expense"),
-    BotCommand("dashboard", "Open the web dashboard"),
-    BotCommand("help", "How to use the bot"),
-]
-
-
 async def _on_post_init(application: Application) -> None:
-    """Register commands and send deploy notification if version changed."""
+    bot = application.bot
     try:
-        await application.bot.set_my_commands(BOT_COMMANDS)
+        await bot.delete_my_commands()
     except Exception as exc:
-        logger.warning("set_my_commands failed: %s", exc)
-
+        logger.warning('delete_my_commands failed: %s', exc)
+    try:
+        await bot.set_chat_menu_button(menu_button=MenuButtonWebApp(text='Бюджет', web_app=_dashboard()))
+        menu = await bot.get_chat_menu_button()
+        logger.info('Budget menu verified: %s; commands: %d',
+                    getattr(menu, 'web_app', None) == _dashboard(), len(await bot.get_my_commands()))
+    except Exception as exc:
+        logger.warning('Budget menu setup failed: %s', exc)
     await _notify_deploy(application)
 
 
@@ -1206,7 +1106,7 @@ async def _notify_deploy(application: Application) -> None:
         for chat_id in chat_ids:
             try:
                 await application.bot.send_message(
-                    chat_id=chat_id, text=text, parse_mode="HTML"
+                    chat_id=chat_id, text=text, parse_mode="HTML", reply_markup=ReplyKeyboardRemove()
                 )
             except Exception as exc:
                 logger.warning("deploy notification to %s failed: %s", chat_id, exc)
@@ -1225,6 +1125,16 @@ def create_application():
         .build()
     )
 
+    from telegram.ext import ApplicationHandlerStop, TypeHandler
+
+    async def private_only(update, context):
+        user, chat = update.effective_user, update.effective_chat
+        allowed = os.getenv('TELEGRAM_USER_IDS', '').replace(';', ',').split(',')
+        if not user or not chat or chat.type != 'private' or str(user.id) not in {x.strip() for x in allowed}:
+            raise ApplicationHandlerStop
+
+    application.add_handler(TypeHandler(Update, private_only), group=-2)
+
     # Track chat IDs for deploy notifications (runs on every update, group -1)
     async def _track_chat(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if update.effective_chat:
@@ -1237,12 +1147,6 @@ def create_application():
 
     # Add handlers
     application.add_handler(CommandHandler("start", start))
-    application.add_handler(CommandHandler("help", help_command))
-    application.add_handler(CommandHandler("summary", summary_command))
-    application.add_handler(CommandHandler("undo", undo_command))
-    application.add_handler(CommandHandler("app", app_command))
-    application.add_handler(CommandHandler("dashboard", dashboard_command))
-    application.add_handler(CommandHandler("charts", charts_command))
     application.add_handler(
         MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message)
     )

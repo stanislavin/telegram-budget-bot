@@ -86,7 +86,7 @@ def _run(coro):
 # (CRUD, LLM settings, /api/analyze) stays off-limits for Mini App traffic.
 # Flask prefixes blueprint endpoint names with "<blueprint>.".
 _MINI_APP_ALLOWED_ENDPOINTS = {
-    "api.trends", "api.budget", "api.categories", "api.monthly_expenses",
+    "api.trends", "api.get_budget", "api.categories", "api.monthly_expenses",
 }
 
 _WEB_DIR = str(Path(__file__).resolve().parent)
@@ -137,6 +137,12 @@ def mini_app_denied(user_id: int | None) -> bool:
         logger.info(f"Mini App owner locked to user {user_id}")
         return False
     return user_id not in _MINI_APP_OWNER_CACHE
+
+
+@api_bp.route("/charts/app")
+def dashboard_shell():
+    # Telegram supplies signed initData only after the WebView opens.
+    return send_from_directory(_WEB_DIR, "charts.html")
 
 
 @api_bp.route("/charts")

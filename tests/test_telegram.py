@@ -15,7 +15,6 @@ import asyncio
 
 from util.telegram import (
     start,
-    help_command,
     handle_message,
     _process_expense,
     _schedule_auto_confirm,
@@ -116,29 +115,6 @@ def mock_message_to_edit():
     msg = MagicMock()
     msg.edit_text = AsyncMock()
     return msg
-
-
-@pytest.mark.asyncio
-async def test_start_command(mock_update, mock_context):
-    """Test the /start command."""
-    await start(mock_update, mock_context)
-    # First message: welcome text; second: Mini App charts button
-    assert mock_update.message.reply_text.call_count == 2
-    args, kwargs = mock_update.message.reply_text.call_args_list[0]
-    assert "Hi! I'm your budget tracking bot." in args[0]
-    assert isinstance(kwargs["reply_markup"], ReplyKeyboardMarkup)
-    args2, kwargs2 = mock_update.message.reply_text.call_args_list[1]
-    assert isinstance(kwargs2["reply_markup"], InlineKeyboardMarkup)
-
-
-@pytest.mark.asyncio
-async def test_help_command(mock_update, mock_context):
-    """Test the /help command."""
-    await help_command(mock_update, mock_context)
-    mock_update.message.reply_text.assert_called_once()
-    args, kwargs = mock_update.message.reply_text.call_args
-    assert "Send me messages in the format:" in args[0]
-    assert isinstance(kwargs["reply_markup"], ReplyKeyboardMarkup)
 
 
 @pytest.mark.asyncio
@@ -515,77 +491,6 @@ async def test_button_callback_after_auto_processing(mock_update, mock_context):
 
 
 @pytest.mark.asyncio
-async def test_handle_message_add_expense_button(mock_update, mock_context):
-    """Test '💰 Add Expense' button handling."""
-    mock_update.message.text = "💰 Add Expense"
-    await handle_message(mock_update, mock_context)
-    mock_update.message.reply_text.assert_called_once_with(
-        "Please send your expense in the format:\n"
-        "amount currency category description\n"
-        "Example: 25.50 USD food groceries"
-    )
-
-
-@pytest.mark.asyncio
-async def test_handle_message_view_categories_button(mock_update, mock_context):
-    """Test '📊 View Categories' button handling."""
-    mock_update.message.text = "📊 View Categories"
-    await handle_message(mock_update, mock_context)
-    mock_update.message.reply_text.assert_called_once_with(
-        "Available categories:\n- Food\n- Transport\n- Utilities\n- Rent\n- Salary"
-    )
-
-
-@pytest.mark.asyncio
-@patch("util.telegram.get_recent_expenses_pg", new_callable=AsyncMock)
-async def test_handle_message_recent_expenses_button(
-    mock_get_recent_expenses_pg, mock_update, mock_context
-):
-    """Test '📅 Recent Expenses' button handling."""
-    mock_update.message.text = "📅 Recent Expenses"
-    mock_get_recent_expenses_pg.return_value = "Recent expenses data"
-    # reply_text returns a message object that will be edited with results
-    status_msg = AsyncMock()
-    mock_update.message.reply_text.return_value = status_msg
-    await handle_message(mock_update, mock_context)
-    mock_update.message.reply_text.assert_any_call("🔄 Fetching recent expenses...")
-    mock_get_recent_expenses_pg.assert_called_once()
-    status_msg.edit_text.assert_called_once()
-
-
-@pytest.mark.asyncio
-@patch("util.telegram._get_bot_info_text")
-async def test_handle_message_bot_info_button(
-    mock_get_bot_info, mock_update, mock_context
-):
-    """Test 'ℹ️ Bot Info' button handling."""
-    mock_update.message.text = "ℹ️ Bot Info"
-    mock_get_bot_info.return_value = "<b>Bot Info</b>"
-
-    await handle_message(mock_update, mock_context)
-
-    mock_get_bot_info.assert_called_once()
-    mock_update.message.reply_text.assert_called_once_with(
-        "<b>Bot Info</b>", parse_mode="HTML"
-    )
-
-
-@pytest.mark.asyncio
-async def test_handle_message_dashboard_button(mock_update, mock_context):
-    """Test '🖥️ Dashboard' button handling - should not trigger expense analysis."""
-    mock_update.message.text = "🖥️ Dashboard"
-    mock_update.message.reply_text = AsyncMock()
-
-    await handle_message(mock_update, mock_context)
-
-    # Should call dashboard_command (URL + charts button), not process_with_openrouter
-    assert mock_update.message.reply_text.call_count == 2
-    args, kwargs = mock_update.message.reply_text.call_args_list[0]
-    assert "Service URL" in args[0]
-    assert isinstance(kwargs.get("parse_mode"), str)
-
-
-@pytest.mark.asyncio
 @patch("util.telegram.get_daily_summary_pg", new_callable=AsyncMock)
 async def test_summary_command(mock_get_daily_summary_pg, mock_update, mock_context):
     """Test the /summary command."""
@@ -594,21 +499,6 @@ async def test_summary_command(mock_get_daily_summary_pg, mock_update, mock_cont
     mock_update.message.reply_text.assert_any_call("🔄 Calculating today's expenses...")
     mock_get_daily_summary_pg.assert_called_once()
     mock_update.message.reply_text.assert_any_call("Daily summary data")
-
-
-@pytest.mark.asyncio
-@pytest.mark.asyncio
-@patch("util.telegram.get_daily_summary_pg", new_callable=AsyncMock)
-async def test_handle_message_todays_summary_button(
-    mock_get_daily_summary_pg, mock_update, mock_context
-):
-    """Test '💸 Today's Summary' button handling."""
-    mock_update.message.text = "💸 Today's Summary"
-    mock_get_daily_summary_pg.return_value = ("Today's summary data", None)
-    await handle_message(mock_update, mock_context)
-    mock_update.message.reply_text.assert_any_call("🔄 Calculating today's expenses...")
-    mock_get_daily_summary_pg.assert_called_once()
-    mock_update.message.reply_text.assert_any_call("Today's summary data")
 
 
 @pytest.mark.asyncio
@@ -624,7 +514,9 @@ def test_create_application_registers_handlers():
         app = create_application()
 
     mock_builder.token.assert_called_once()
-    assert mock_application.add_handler.call_count >= 4
+    from telegram.ext import CommandHandler
+    assert [x.args[0].commands for x in mock_application.add_handler.call_args_list
+            if isinstance(x.args[0], CommandHandler)] == [frozenset({'start'})]
     assert app is mock_application
 
 
@@ -842,34 +734,6 @@ async def test_undo_command_error(mock_delete, mock_update, mock_context):
 
 
 # ---------- handle_message keyboard buttons ----------
-
-
-@pytest.mark.asyncio
-async def test_handle_message_help_button(mock_update, mock_context):
-    """Test '❓ Help' button routes to help_command (lines 443-444)."""
-    mock_update.message.text = "❓ Help"
-    await handle_message(mock_update, mock_context)
-    mock_update.message.reply_text.assert_called_once()
-    args, _ = mock_update.message.reply_text.call_args
-    assert "Send me messages in the format:" in args[0]
-
-
-@pytest.mark.asyncio
-@patch("util.telegram.delete_last_expense_pg", new_callable=AsyncMock)
-async def test_handle_message_undo_button(mock_delete, mock_update, mock_context):
-    """Test '↩️ Undo last' button routes to undo_command (lines 456-457)."""
-    mock_delete.return_value = (
-        {
-            "amount": "10.00",
-            "currency": "USD",
-            "category": "Food",
-            "description": "coffee",
-        },
-        None,
-    )
-    mock_update.message.text = "↩️ Undo last"
-    await handle_message(mock_update, mock_context)
-    mock_delete.assert_called_once()
 
 
 # ---------- _handle_openrouter_retry error paths ----------
@@ -1270,7 +1134,7 @@ def test_limits_progress_and_manual_input():
 
 def test_budget_keyboard_callback():
     markup = _budget_keyboard()
-    assert markup.inline_keyboard[0][0].callback_data == 'action:budget_details'
+    assert markup.inline_keyboard[0][0].web_app.url.endswith('/charts/app')
 
 
 @pytest.mark.asyncio
@@ -1309,3 +1173,21 @@ async def test_button_callback_budget_compact(mock_update, mock_context):
          patch('telegram.CallbackQuery.answer', new_callable=AsyncMock):
         await button_callback(update, mock_context)
     mock_send.assert_called_once()
+
+@pytest.mark.parametrize('label', ['💰 Add Expense', '📊 View Categories', '❓ Help', '📅 Recent Expenses', "💸 Today's Summary", '↩️ Undo last', 'ℹ️ Bot Info', '📋 Menu', '🖥️ Dashboard', '📱 Get App'])
+async def test_retired_buttons(label, mock_update, mock_context):
+    from telegram import ReplyKeyboardRemove
+    mock_update.message.text = label
+    await handle_message(mock_update, mock_context)
+    assert isinstance(mock_update.message.reply_text.call_args.kwargs['reply_markup'], ReplyKeyboardRemove)
+
+
+async def test_dashboard_menu():
+    from util.telegram import _on_post_init
+    app = MagicMock(bot=AsyncMock())
+    app.bot.get_my_commands.return_value = []
+    with patch('util.telegram._notify_deploy', new_callable=AsyncMock):
+        await _on_post_init(app)
+    app.bot.delete_my_commands.assert_awaited_once()
+    menu = app.bot.set_chat_menu_button.call_args.kwargs['menu_button']
+    assert menu.text == 'Бюджет' and menu.web_app.url.endswith('/charts/app')
