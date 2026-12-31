@@ -1259,6 +1259,15 @@ def test_budget_details_format():
     assert '118 819 / 100 000' in text
 
 
+def test_limits_progress_and_manual_input():
+    from util.telegram import _manual_entry, _bar
+    assert _manual_entry('350 RUB #transport такси')[0][:3] == (350, 'RUB', 'transport')
+    assert _manual_entry('350 такси') is None
+    assert _bar(125) == '██████████ 125%'
+    text = _format_budget_compact(_budget_test_data(), '2026-12', 'transport')
+    assert '████░░░░░░ 43%' in text and '████████░░ 84%' in text
+
+
 def test_budget_keyboard_callback():
     markup = _budget_keyboard()
     assert markup.inline_keyboard[0][0].callback_data == 'action:budget_details'
